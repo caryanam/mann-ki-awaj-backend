@@ -35,6 +35,23 @@ public interface CommentRepository extends JpaRepository<Comment, Long> {
 
     Page<Comment> findByCustomTopicNameIgnoreCaseAndParentCommentIsNullAndStatus(String topicName, CommentStatus status, Pageable pageable);
 
+    Page<Comment> findByPulseItemIdAndParentCommentIsNullAndStatus(Long pulseItemId, CommentStatus status, Pageable pageable);
+
+    long countByPulseItemIdAndStatus(Long pulseItemId, CommentStatus status);
+
+    long countByPulseItemId(Long pulseItemId);
+
+    @org.springframework.data.jpa.repository.Query("SELECT c.id FROM Comment c WHERE c.pulseItem.id = :pulseItemId")
+    List<Long> findIdsByPulseItemId(@org.springframework.data.repository.query.Param("pulseItemId") Long pulseItemId);
+
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.data.jpa.repository.Query("UPDATE Comment c SET c.parentComment = null WHERE c.pulseItem.id = :pulseItemId")
+    void detachParentCommentForPulseItem(@org.springframework.data.repository.query.Param("pulseItemId") Long pulseItemId);
+
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.data.jpa.repository.Query("DELETE FROM Comment c WHERE c.pulseItem.id = :pulseItemId")
+    void deleteByPulseItemId(@org.springframework.data.repository.query.Param("pulseItemId") Long pulseItemId);
+
     List<Comment> findByParentCommentIdAndStatus(Long parentCommentId, CommentStatus status);
 
     List<Comment> findByParentCommentIdInAndStatus(java.util.Collection<Long> parentCommentIds, CommentStatus status);
@@ -46,6 +63,12 @@ public interface CommentRepository extends JpaRepository<Comment, Long> {
     long countByParentCommentIdAndStatus(Long parentCommentId, CommentStatus status);
 
     Page<Comment> findByUserId(Long userId, Pageable pageable);
+
+    Page<Comment> findByUserIdAndStatus(Long userId, CommentStatus status, Pageable pageable);
+
+    long countByUserIdAndStatus(Long userId, CommentStatus status);
+
+    List<Comment> findTop5ByUserIdAndStatusOrderByCreatedAtDesc(Long userId, CommentStatus status);
 
     Page<Comment> findByStatus(CommentStatus status, Pageable pageable);
 }

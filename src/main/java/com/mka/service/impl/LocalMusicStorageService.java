@@ -31,7 +31,9 @@ public class LocalMusicStorageService implements MusicStorageService {
             Map.entry("wav", "audio/wav"),
             Map.entry("flac", "audio/flac"),
             Map.entry("ogg", "audio/ogg"),
-            Map.entry("opus", "audio/opus")
+            Map.entry("opus", "audio/opus"),
+            Map.entry("webm", "audio/webm"),
+            Map.entry("weba", "audio/webm")
     );
     private static final Map<String, String> COVER_TYPES = Map.of(
             "jpg", "image/jpeg",

@@ -38,7 +38,7 @@ public class SocketIOConfig {
                     .filter(s -> !s.isEmpty())
                     .collect(Collectors.toList());
 
-            // Setting origin to null causes netty-socketio to echo back the client's request origin
+            // Set origin to null so netty-socketio dynamically echoes the request Origin
             config.setOrigin(null);
 
             // Authorize only handshakes whose Origin matches the explicit allowed origins

@@ -68,11 +68,23 @@ public class SecurityConfig {
                                 "/api/mood/india",
                                 "/api/topics",
                                 "/api/topics/*",
-                                "/api/topics/*/comments"
+                                "/api/topics/*/comments",
+                                "/api/pulse",
+                                "/api/pulse/*",
+                                "/api/pulse/**",
+                                "/api/v1/pulse",
+                                "/api/v1/pulse/*",
+                                "/api/v1/pulse/**",
+                                "/api/pulse-items",
+                                "/api/pulse-items/*",
+                                "/api/pulse-items/**",
+                                "/api/v1/pulse-items",
+                                "/api/v1/pulse-items/*",
+                                "/api/v1/pulse-items/**"
                         ).permitAll()
 
                         // Admin APIs
-                        .requestMatchers("/api/admin/**").hasRole("ADMIN")
+                        .requestMatchers("/api/admin/**", "/api/v1/admin/**").hasRole("ADMIN")
 
                         // Swagger APIs
                         .requestMatchers(

@@ -13,6 +13,8 @@ public class CreateCommentRequest {
     @Size(max = 500, message = "Comment image URL cannot exceed 500 characters")
     private String imageUrl;
 
+    private Long pulseItemId;
+
     public CreateCommentRequest() {}
 
     public CreateCommentRequest(String content, String originalLanguage) {
@@ -27,6 +29,8 @@ public class CreateCommentRequest {
     public void setOriginalLanguage(String originalLanguage) { this.originalLanguage = originalLanguage; }
     public String getImageUrl() { return imageUrl; }
     public void setImageUrl(String imageUrl) { this.imageUrl = imageUrl; }
+    public Long getPulseItemId() { return pulseItemId; }
+    public void setPulseItemId(Long pulseItemId) { this.pulseItemId = pulseItemId; }
 
     public static CreateCommentRequestBuilder builder() { return new CreateCommentRequestBuilder(); }
 
@@ -34,14 +38,17 @@ public class CreateCommentRequest {
         private String content;
         private String originalLanguage;
         private String imageUrl;
+        private Long pulseItemId;
 
         public CreateCommentRequestBuilder content(String content) { this.content = content; return this; }
         public CreateCommentRequestBuilder originalLanguage(String originalLanguage) { this.originalLanguage = originalLanguage; return this; }
         public CreateCommentRequestBuilder imageUrl(String imageUrl) { this.imageUrl = imageUrl; return this; }
+        public CreateCommentRequestBuilder pulseItemId(Long pulseItemId) { this.pulseItemId = pulseItemId; return this; }
 
         public CreateCommentRequest build() {
             CreateCommentRequest request = new CreateCommentRequest(content, originalLanguage);
             request.setImageUrl(imageUrl);
+            request.setPulseItemId(pulseItemId);
             return request;
         }
     }

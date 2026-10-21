@@ -23,6 +23,10 @@ public class Comment {
     private CustomTopic customTopic;
 
     @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "pulse_item_id")
+    private PulseItem pulseItem;
+
+    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_id", nullable = false)
     private User user;
 
@@ -90,6 +94,9 @@ public class Comment {
     public CustomTopic getCustomTopic() { return customTopic; }
     public void setCustomTopic(CustomTopic customTopic) { this.customTopic = customTopic; }
 
+    public PulseItem getPulseItem() { return pulseItem; }
+    public void setPulseItem(PulseItem pulseItem) { this.pulseItem = pulseItem; }
+
     public User getUser() { return user; }
     public void setUser(User user) { this.user = user; }
 
@@ -125,6 +132,7 @@ public class Comment {
         private Long id;
         private Post post;
         private CustomTopic customTopic;
+        private PulseItem pulseItem;
         private User user;
         private Comment parentComment;
         private String authorAvatar;
@@ -139,6 +147,7 @@ public class Comment {
         public CommentBuilder id(Long id) { this.id = id; return this; }
         public CommentBuilder post(Post post) { this.post = post; return this; }
         public CommentBuilder customTopic(CustomTopic customTopic) { this.customTopic = customTopic; return this; }
+        public CommentBuilder pulseItem(PulseItem pulseItem) { this.pulseItem = pulseItem; return this; }
         public CommentBuilder user(User user) { this.user = user; return this; }
         public CommentBuilder parentComment(Comment parentComment) { this.parentComment = parentComment; return this; }
         public CommentBuilder authorAvatar(String authorAvatar) { this.authorAvatar = authorAvatar; return this; }
@@ -153,6 +162,7 @@ public class Comment {
         public Comment build() {
             Comment comment = new Comment(id, post, user, parentComment, authorAvatar, originalContent, originalLanguage, likeCount, status, createdAt, updatedAt);
             comment.setCustomTopic(customTopic);
+            comment.setPulseItem(pulseItem);
             comment.setImageUrl(imageUrl);
             return comment;
         }

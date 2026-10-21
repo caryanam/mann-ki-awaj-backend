@@ -37,6 +37,7 @@ public class ProfileMapper {
         return ProfileResponse.builder()
                 .id(entity.getId())
                 .userId(entity.getUser() != null ? entity.getUser().getId() : null)
+                .fullName(entity.getUser() != null ? entity.getUser().getFullName() : null)
                 .username(entity.getUsername())
                 .avatar(entity.getAvatar())
                 .preferredLanguage(entity.getPreferredLanguage())

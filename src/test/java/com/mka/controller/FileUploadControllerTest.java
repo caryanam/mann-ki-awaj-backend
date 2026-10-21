@@ -82,4 +82,56 @@ class FileUploadControllerTest {
     void getUploadedFile_RejectsEncodedTraversal() {
         assertEquals(HttpStatus.BAD_REQUEST, controller.getUploadedFile("%2e%2e%2fsecret").getStatusCode());
     }
+
+    @Test
+    void getUploadedFile_NonexistentAudioReturnsReal404() {
+        ResponseEntity<?> response = controller.getUploadedFile("nonexistent.mp3");
+        assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+    }
+
+    @Test
+    void getUploadedFile_AudioWithRangeReturns206() throws Exception {
+        Path uploadRoot = Paths.get("uploads").toAbsolutePath().normalize();
+        Path audioFile = uploadRoot.resolve("stream-test.mp3");
+        byte[] bytes = new byte[100];
+        for (int i = 0; i < 100; i++) bytes[i] = (byte) i;
+        Files.write(audioFile, bytes);
+        try {
+            ResponseEntity<?> response = controller.getUploadedFile("stream-test.mp3", "bytes=0-9");
+            assertEquals(HttpStatus.PARTIAL_CONTENT, response.getStatusCode());
+            assertEquals("audio/mpeg", response.getHeaders().getFirst(org.springframework.http.HttpHeaders.CONTENT_TYPE));
+            assertEquals("bytes 0-9/100", response.getHeaders().getFirst(org.springframework.http.HttpHeaders.CONTENT_RANGE));
+            assertEquals("bytes", response.getHeaders().getFirst(org.springframework.http.HttpHeaders.ACCEPT_RANGES));
+        } finally {
+            Files.deleteIfExists(audioFile);
+        }
+    }
+
+    @Test
+    void getUploadedFile_WebmAudioReturnsAudioWebmMime() throws Exception {
+        Path uploadRoot = Paths.get("uploads").toAbsolutePath().normalize();
+        Path webmFile = uploadRoot.resolve("voice-note.webm");
+        Files.write(webmFile, new byte[]{1, 2, 3, 4});
+        try {
+            ResponseEntity<?> response = controller.getUploadedFile("voice-note.webm", null);
+            assertEquals(HttpStatus.OK, response.getStatusCode());
+            assertEquals("audio/webm", response.getHeaders().getFirst(org.springframework.http.HttpHeaders.CONTENT_TYPE));
+            assertEquals("bytes", response.getHeaders().getFirst(org.springframework.http.HttpHeaders.ACCEPT_RANGES));
+        } finally {
+            Files.deleteIfExists(webmFile);
+        }
+    }
+
+    @Test
+    void getUploadedFile_InvalidRangeReturns416() throws Exception {
+        Path uploadRoot = Paths.get("uploads").toAbsolutePath().normalize();
+        Path audioFile = uploadRoot.resolve("invalid-range.mp3");
+        Files.write(audioFile, new byte[50]);
+        try {
+            ResponseEntity<?> response = controller.getUploadedFile("invalid-range.mp3", "bytes=99999-");
+            assertEquals(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE, response.getStatusCode());
+        } finally {
+            Files.deleteIfExists(audioFile);
+        }
+    }
 }

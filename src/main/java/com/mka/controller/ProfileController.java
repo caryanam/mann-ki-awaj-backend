@@ -64,6 +64,54 @@ public class ProfileController {
         return ResponseEntity.ok(ApiResponse.success("Profile fetched successfully", response));
     }
 
+    @GetMapping("/me/stats")
+    @Operation(summary = "Get My Profile Activity Statistics")
+    public ResponseEntity<ApiResponse<com.mka.dto.response.ProfileStatsResponse>> getMyProfileStats(
+            @AuthenticationPrincipal Object principalObj) {
+        Long userId = resolveUserId(principalObj);
+        if (userId == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(ApiResponse.<com.mka.dto.response.ProfileStatsResponse>builder()
+                            .success(false)
+                            .message("Authentication required")
+                            .build());
+        }
+        com.mka.dto.response.ProfileStatsResponse response = profileService.getMyProfileStats(userId);
+        return ResponseEntity.ok(ApiResponse.success("Profile statistics fetched successfully", response));
+    }
+
+    @GetMapping("/me/top-topics")
+    @Operation(summary = "Get My Top Topics by Authored Post Count")
+    public ResponseEntity<ApiResponse<java.util.List<com.mka.dto.response.TopTopicResponse>>> getMyTopTopics(
+            @AuthenticationPrincipal Object principalObj) {
+        Long userId = resolveUserId(principalObj);
+        if (userId == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(ApiResponse.<java.util.List<com.mka.dto.response.TopTopicResponse>>builder()
+                            .success(false)
+                            .message("Authentication required")
+                            .build());
+        }
+        java.util.List<com.mka.dto.response.TopTopicResponse> response = profileService.getMyTopTopics(userId);
+        return ResponseEntity.ok(ApiResponse.success("Top topics fetched successfully", response));
+    }
+
+    @GetMapping("/me/recent-activity")
+    @Operation(summary = "Get My Recent Personal Activity")
+    public ResponseEntity<ApiResponse<java.util.List<com.mka.dto.response.UserActivityResponse>>> getMyRecentActivity(
+            @AuthenticationPrincipal Object principalObj) {
+        Long userId = resolveUserId(principalObj);
+        if (userId == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(ApiResponse.<java.util.List<com.mka.dto.response.UserActivityResponse>>builder()
+                            .success(false)
+                            .message("Authentication required")
+                            .build());
+        }
+        java.util.List<com.mka.dto.response.UserActivityResponse> response = profileService.getMyRecentActivity(userId);
+        return ResponseEntity.ok(ApiResponse.success("Recent activity fetched successfully", response));
+    }
+
     @GetMapping("/check-username")
     @Operation(summary = "Check Username Handle Availability")
     public ResponseEntity<ApiResponse<com.mka.dto.response.UsernameAvailabilityResponse>> checkUsername(

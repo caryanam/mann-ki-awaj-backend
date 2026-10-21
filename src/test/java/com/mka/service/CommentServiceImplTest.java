@@ -44,6 +44,9 @@ class CommentServiceImplTest {
     private PostRepository postRepository;
 
     @Mock
+    private PulseItemRepository pulseItemRepository;
+
+    @Mock
     private UserRepository userRepository;
 
     @Mock
@@ -249,5 +252,74 @@ class CommentServiceImplTest {
         assertEquals(200L, response.getTopicId());
         assertNull(response.getPostId());
         verify(postRepository, never()).save(any());
+    }
+
+    @Test
+    void testCreateComment_WithImageUrl_PersistsAndReturnsImageUrl() {
+        com.mka.dto.request.CreateCommentRequest request =
+                new com.mka.dto.request.CreateCommentRequest("Check this image", "EN");
+        request.setImageUrl("/uploads/comment_photo.jpg");
+
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
+        when(postRepository.findByIdAndStatus(100L, PostStatus.ACTIVE)).thenReturn(Optional.of(testPost));
+        when(profileRepository.findByUser(testUser)).thenReturn(Optional.empty());
+        when(commentRepository.save(any(Comment.class))).thenAnswer(invocation -> {
+            Comment saved = invocation.getArgument(0);
+            saved.setId(30L);
+            return saved;
+        });
+
+        CommentResponse response = commentService.createComment("user@example.com", 100L, request);
+
+        assertNotNull(response);
+        assertEquals(30L, response.getId());
+        assertEquals(100L, response.getPostId());
+        assertNotNull(response.getImageUrl());
+        assertTrue(response.getImageUrl().contains("comment_photo.jpg"));
+        assertEquals("user_1", response.getUsername());
+        verify(postRepository, times(1)).incrementCommentCount(100L);
+    }
+
+    @Test
+    void testCreateComment_EmptyContentAndEmptyImage_ThrowsIllegalArgumentException() {
+        com.mka.dto.request.CreateCommentRequest request =
+                new com.mka.dto.request.CreateCommentRequest("", "EN");
+        request.setImageUrl(null);
+
+        assertThrows(IllegalArgumentException.class, () ->
+                commentService.createComment("user@example.com", 100L, request));
+
+        verify(commentRepository, never()).save(any());
+    }
+
+    @Test
+    void testCreateComment_SafeHandle_NeverRevealsEmail() {
+        User emailUser = User.builder()
+                .id(99L)
+                .email("secret.agent@classified.gov")
+                .fullName("Secret Agent")
+                .role(Role.USER)
+                .active(true)
+                .deleted(false)
+                .build();
+
+        com.mka.dto.request.CreateCommentRequest request =
+                new com.mka.dto.request.CreateCommentRequest("Anonymous thought", "EN");
+
+        when(userRepository.findByEmail("secret.agent@classified.gov")).thenReturn(Optional.of(emailUser));
+        when(postRepository.findByIdAndStatus(100L, PostStatus.ACTIVE)).thenReturn(Optional.of(testPost));
+        when(profileRepository.findByUser(emailUser)).thenReturn(Optional.empty());
+        when(commentRepository.save(any(Comment.class))).thenAnswer(invocation -> {
+            Comment saved = invocation.getArgument(0);
+            saved.setId(31L);
+            return saved;
+        });
+
+        CommentResponse response = commentService.createComment("secret.agent@classified.gov", 100L, request);
+
+        assertNotNull(response);
+        assertEquals("user_99", response.getUsername());
+        assertFalse(response.getUsername().contains("secret.agent"));
+        assertFalse(response.getUsername().contains("@"));
     }
 }

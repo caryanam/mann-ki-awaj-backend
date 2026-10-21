@@ -15,6 +15,7 @@ public class ProfileResponse {
 
     private Long id;
     private Long userId;
+    private String fullName;
     private String username;
     private String avatar;
     private String preferredLanguage;

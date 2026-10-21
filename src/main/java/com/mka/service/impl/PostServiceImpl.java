@@ -6,11 +6,15 @@ import com.mka.dto.response.PostResponse;
 import com.mka.entity.Comment;
 import com.mka.entity.Post;
 import com.mka.entity.Profile;
+import com.mka.entity.PulseItem;
 import com.mka.entity.User;
 import com.mka.enums.CommentStatus;
+import com.mka.enums.ModerationStatus;
 import com.mka.enums.PostStatus;
 import com.mka.enums.PostTopic;
 import com.mka.enums.PostType;
+import com.mka.enums.PublicationStatus;
+import com.mka.enums.PulsePlacement;
 import com.mka.enums.ReactionType;
 import com.mka.exception.ResourceNotFoundException;
 import com.mka.repository.CommentLikeRepository;
@@ -23,6 +27,8 @@ import com.mka.repository.PostLikeRepository;
 import com.mka.repository.PostReactionRepository;
 import com.mka.repository.PostRepository;
 import com.mka.repository.ProfileRepository;
+import com.mka.repository.PulseItemRepository;
+import com.mka.repository.PulseReactionRepository;
 import com.mka.repository.SavedPostRepository;
 import com.mka.repository.UserRepository;
 import com.mka.service.AiService;
@@ -38,6 +44,8 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -70,11 +78,15 @@ public class PostServiceImpl implements PostService {
     private final CommentReactionRepository commentReactionRepository;
     private final CommentLikeRepository commentLikeRepository;
     private final MusicTrackRepository musicTrackRepository;
+    private final PulseItemRepository pulseItemRepository;
+    private final PulseReactionRepository pulseReactionRepository;
 
 
     @Override
     @Transactional
     public PostResponse createPost(String email, CreatePostRequest request) {
+        validatePostContent(request);
+
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found with email: " + email));
 
@@ -88,9 +100,10 @@ public class PostServiceImpl implements PostService {
         Profile profile = profileRepository.findByUser(user).orElse(null);
         String avatar = profile != null && profile.getAvatar() != null ? profile.getAvatar() : "avatar_default";
         String preferredLang = profile != null && profile.getPreferredLanguage() != null ? profile.getPreferredLanguage() : "EN";
-        String handle = profile != null && profile.getUsername() != null ? profile.getUsername() : (user.getEmail() != null ? user.getEmail().split("@")[0] : "user_" + user.getId());
+        String handle = resolveSafeDisplayUsername(profile, null, user);
 
-        String originalLang = detectTextLanguage(request.getContent(), request.getOriginalLanguage(), preferredLang);
+        String rawContent = request.getContent() != null ? request.getContent().trim() : "";
+        String originalLang = detectTextLanguage(rawContent, request.getOriginalLanguage(), preferredLang);
 
         StringBuilder fullPostTextBuilder = new StringBuilder();
         if (request.getTitle() != null && !request.getTitle().isBlank()) {
@@ -99,24 +112,23 @@ public class PostServiceImpl implements PostService {
         if (request.getSummary() != null && !request.getSummary().isBlank()) {
             fullPostTextBuilder.append("Summary: ").append(request.getSummary()).append("\n");
         }
-        if (request.getContent() != null && !request.getContent().isBlank()) {
-            fullPostTextBuilder.append("Content: ").append(request.getContent()).append("\n");
+        if (!rawContent.isBlank()) {
+            fullPostTextBuilder.append("Content: ").append(rawContent).append("\n");
         }
         if (request.getDescription() != null && !request.getDescription().isBlank()) {
             fullPostTextBuilder.append("Description: ").append(request.getDescription()).append("\n");
         }
-        if (request.getImageUrl() != null && !request.getImageUrl().isBlank()) {
-            fullPostTextBuilder.append("Image Attached: ").append(request.getImageUrl()).append("\n");
-        }
-        String fullPostText = fullPostTextBuilder.length() > 0 ? fullPostTextBuilder.toString().trim() : (request.getContent() != null ? request.getContent() : "");
+        String fullPostText = fullPostTextBuilder.toString().trim();
 
-        aiService.moderateContent(user, fullPostText, "POST");
+        if (!fullPostText.isBlank()) {
+            aiService.moderateContent(user, fullPostText, "POST");
+        }
 
         String reqTopic = request.getTopic() != null ? request.getTopic().trim() : null;
         String reqSubtopic = request.getSubtopic() != null ? request.getSubtopic().trim() : null;
 
-        if ((reqTopic == null || reqTopic.isBlank()) && request.getContent() != null) {
-            java.util.regex.Matcher m = java.util.regex.Pattern.compile("#([A-Z0-9_]+)", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(request.getContent());
+        if ((reqTopic == null || reqTopic.isBlank()) && !rawContent.isBlank()) {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("#([A-Z0-9_]+)", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(rawContent);
             if (m.find()) {
                 reqTopic = m.group(1).toUpperCase();
             }
@@ -158,19 +170,52 @@ public class PostServiceImpl implements PostService {
             }
         }
 
+        PulseItem pulseItem = null;
+        if (request.getPulseItemId() != null) {
+            pulseItem = pulseItemRepository.findByIdAndPublicationStatusAndModerationStatus(
+                    request.getPulseItemId(), PublicationStatus.PUBLISHED, ModerationStatus.VISIBLE)
+                    .orElseThrow(() -> new ResourceNotFoundException("Pulse item not found or not available for takes: " + request.getPulseItemId()));
+            if (pulseItem.getPublishedAt() != null && pulseItem.getPublishedAt().isAfter(java.time.Instant.now())) {
+                throw new ResourceNotFoundException("Pulse item not found or not available for takes: " + request.getPulseItemId());
+            }
+
+            // Retry/idempotency protection: if identical take content already posted by this user in last 15 seconds, return it
+            java.time.Instant recentCutoff = java.time.Instant.now().minusSeconds(15);
+            List<Post> recentTakes = postRepository.findByPulseItemIdAndStatus(pulseItem.getId(), PostStatus.ACTIVE, PageRequest.of(0, 10)).getContent();
+            for (Post existingTake : recentTakes) {
+                if (existingTake.getUser() != null && existingTake.getUser().getId().equals(user.getId())
+                        && Objects.equals(existingTake.getOriginalContent(), request.getContent())
+                        && existingTake.getCreatedAt() != null && existingTake.getCreatedAt().isAfter(recentCutoff)) {
+                    return mapPostToResponse(existingTake, user, preferredLang);
+                }
+            }
+        }
+
+        PostType finalType = request.getType();
+        if (finalType == null || finalType == PostType.TEXT) {
+            if (request.getImageUrl() != null && !request.getImageUrl().trim().isBlank()) {
+                finalType = PostType.IMAGE;
+            } else if (resolvedAudioUrl != null && !resolvedAudioUrl.trim().isBlank()) {
+                finalType = PostType.VOICE_NOTE;
+            } else {
+                finalType = PostType.TEXT;
+            }
+        }
+
         Post post = Post.builder()
                 .user(user)
+                .pulseItem(pulseItem)
                 .username(handle)
                 .title(request.getTitle())
                 .summary(request.getSummary())
                 .caption(request.getCaption())
                 .description(request.getDescription())
                 .authorAvatar(avatar)
-                .originalContent(request.getContent())
+                .originalContent(rawContent)
                 .originalLanguage(originalLang)
                 .topic(finalTopic)
                 .subtopic(finalSubtopic)
-                .type(request.getType() != null ? request.getType() : PostType.TEXT)
+                .type(finalType)
                 .imageUrl(request.getImageUrl())
                 .audioUrl(resolvedAudioUrl)
                 .isMusicCommunity(isMusicCommunity)
@@ -185,6 +230,10 @@ public class PostServiceImpl implements PostService {
                 .build();
 
         Post savedPost = postRepository.save(post);
+
+        if (pulseItem != null) {
+            pulseItemRepository.incrementTakeCount(pulseItem.getId());
+        }
 
         return mapPostToResponse(savedPost, user, preferredLang);
     }
@@ -224,7 +273,30 @@ public class PostServiceImpl implements PostService {
                     : commentRepository.findByCustomTopicIsNotNullAndParentCommentIsNullAndStatus(
                             CommentStatus.ACTIVE, candidatePageable));
 
-        if (posts.isEmpty() && topicOpinions.isEmpty()) {
+        Page<PulseItem> pulseItems;
+        if (isMusicFeed) {
+            pulseItems = Page.empty(candidatePageable);
+        } else if (topic != null && !topic.isBlank()) {
+            pulseItems = pulseItemRepository.findByTopicIgnoreCaseAndPublicationStatusAndPlacementAndModerationStatusAndPublishedAtBefore(
+                    topic.trim(),
+                    PublicationStatus.PUBLISHED,
+                    PulsePlacement.NORMAL_FEED,
+                    ModerationStatus.VISIBLE,
+                    Instant.now(),
+                    candidatePageable);
+        } else {
+            pulseItems = pulseItemRepository.findByPublicationStatusAndPlacementAndModerationStatusAndPublishedAtBefore(
+                    PublicationStatus.PUBLISHED,
+                    PulsePlacement.NORMAL_FEED,
+                    ModerationStatus.VISIBLE,
+                    Instant.now(),
+                    candidatePageable);
+        }
+        if (pulseItems == null) {
+            pulseItems = Page.empty(candidatePageable);
+        }
+
+        if (posts.isEmpty() && topicOpinions.isEmpty() && pulseItems.isEmpty()) {
             return Page.empty(pageable);
         }
 
@@ -280,7 +352,7 @@ public class PostServiceImpl implements PostService {
         final Set<Long> finalLikedPosts = likedPostIdsSet;
         final Set<Long> finalSavedPosts = savedPostIdsSet;
 
-        List<PostResponse> combined = new ArrayList<>(posts.getNumberOfElements() + topicOpinions.getNumberOfElements());
+        List<PostResponse> combined = new ArrayList<>(posts.getNumberOfElements() + topicOpinions.getNumberOfElements() + pulseItems.getNumberOfElements());
         combined.addAll(posts.map(p -> mapPostToResponseBatch(
                 p,
                 currentUser,
@@ -292,6 +364,13 @@ public class PostServiceImpl implements PostService {
                 finalSavedPosts.contains(p.getId())
         )).getContent());
         combined.addAll(mapTopicOpinionsToFeed(topicOpinions.getContent(), user, userLang));
+        combined.addAll(mapPulseItemsToFeed(pulseItems.getContent(), user, userLang));
+
+        Map<String, PostResponse> distinctByFeedItemId = new java.util.LinkedHashMap<>();
+        for (PostResponse item : combined) {
+            distinctByFeedItemId.putIfAbsent(item.getFeedItemId(), item);
+        }
+        List<PostResponse> distinctCombined = new ArrayList<>(distinctByFeedItemId.values());
 
         Comparator<PostResponse> newestFirst = Comparator
                 .comparing(PostResponse::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder()))
@@ -300,12 +379,12 @@ public class PostServiceImpl implements PostService {
                 && pageable.getSort().getOrderFor("createdAt").isAscending()) {
             newestFirst = newestFirst.reversed();
         }
-        combined.sort(newestFirst);
+        distinctCombined.sort(newestFirst);
 
-        int fromIndex = (int) Math.min(pageable.getOffset(), combined.size());
-        int toIndex = Math.min(fromIndex + pageable.getPageSize(), combined.size());
-        long totalElements = posts.getTotalElements() + topicOpinions.getTotalElements();
-        return new PageImpl<>(combined.subList(fromIndex, toIndex), pageable, totalElements);
+        int fromIndex = (int) Math.min(pageable.getOffset(), distinctCombined.size());
+        int toIndex = Math.min(fromIndex + pageable.getPageSize(), distinctCombined.size());
+        long totalElements = posts.getTotalElements() + topicOpinions.getTotalElements() + pulseItems.getTotalElements();
+        return new PageImpl<>(distinctCombined.subList(fromIndex, toIndex), pageable, totalElements);
     }
 
     @Override
@@ -370,6 +449,48 @@ public class PostServiceImpl implements PostService {
 
         post.setStatus(PostStatus.DELETED);
         postRepository.save(post);
+        if (post.getPulseItem() != null) {
+            pulseItemRepository.decrementTakeCount(post.getPulseItem().getId());
+        }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<PostResponse> getPostsByPulseItemId(String email, Long pulseItemId, Pageable pageable) {
+        User user = email != null ? userRepository.findByEmail(email).orElse(null) : null;
+        Profile profile = user != null ? profileRepository.findByUser(user).orElse(null) : null;
+        String userLang = profile != null && profile.getPreferredLanguage() != null ? profile.getPreferredLanguage() : "EN";
+
+        pulseItemRepository.findByIdAndPublicationStatusAndModerationStatus(
+                pulseItemId, PublicationStatus.PUBLISHED, ModerationStatus.VISIBLE)
+                .orElseThrow(() -> new ResourceNotFoundException("Pulse item not found with id: " + pulseItemId));
+
+        Page<Post> posts = postRepository.findByPulseItemIdAndStatus(pulseItemId, PostStatus.ACTIVE, pageable);
+        return posts.map(p -> mapPostToResponse(p, user, userLang));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<PostResponse> getMyPosts(String email, Pageable pageable) {
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found with email: " + email));
+        Profile profile = profileRepository.findByUser(user).orElse(null);
+        String userLang = profile != null && profile.getPreferredLanguage() != null ? profile.getPreferredLanguage() : "EN";
+
+        Page<Post> posts = postRepository.findByUserIdAndStatus(user.getId(), PostStatus.ACTIVE, pageable);
+        return posts.map(p -> mapPostToResponse(p, user, userLang));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<PostResponse> getLikedPosts(String email, Pageable pageable) {
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found with email: " + email));
+        Profile profile = profileRepository.findByUser(user).orElse(null);
+        String userLang = profile != null && profile.getPreferredLanguage() != null ? profile.getPreferredLanguage() : "EN";
+
+        Page<Post> likedPosts = postLikeRepository.findLikedPostsByUserId(user.getId(), pageable);
+        return likedPosts.map(p -> mapPostToResponse(p, user, userLang));
     }
 
     private String resolveAudioUrl(Post post) {
@@ -440,9 +561,8 @@ public class PostServiceImpl implements PostService {
         boolean isSaved = currentUser != null && savedPostRepository.existsByUserIdAndPostId(currentUser.getId(), post.getId());
 
         Profile authorProfile = post.getUser() != null ? profileRepository.findByUser(post.getUser()).orElse(null) : null;
-        String handle = authorProfile != null && authorProfile.getUsername() != null
-                ? authorProfile.getUsername()
-                : (post.getUsername() != null && !post.getUsername().contains(" ") ? post.getUsername() : (post.getUser() != null && post.getUser().getEmail() != null ? post.getUser().getEmail().split("@")[0] : "anonymous"));
+        String handle = resolveSafeDisplayUsername(authorProfile, post.getUsername(), post.getUser());
+        boolean isOwner = currentUser != null && post.getUser() != null && currentUser.getId().equals(post.getUser().getId());
 
         return PostResponse.builder()
                 .id(post.getId())
@@ -450,7 +570,9 @@ public class PostServiceImpl implements PostService {
                 .feedItemId("POST_" + post.getId())
                 .feedItemType("POST")
                 .sourceId(post.getId())
-                .authorId(post.getUser() != null ? post.getUser().getId() : null)
+                .pulseItemId(post.getPulseItem() != null ? post.getPulseItem().getId() : null)
+                .authorId(isOwner && post.getUser() != null ? post.getUser().getId() : null)
+                .isOwnPost(isOwner)
                 .username(handle)
                 .title(post.getTitle())
                 .translatedTitle(translatedTitle)
@@ -465,7 +587,7 @@ public class PostServiceImpl implements PostService {
                 .topic(post.getTopic())
                 .type(post.getType())
                 .status(post.getStatus())
-                .imageUrl(com.mka.util.MediaUrlUtils.toAbsoluteUrl(post.getImageUrl()))
+                .imageUrl(com.mka.util.MediaUrlUtils.toCanonicalRelativeUrl(post.getImageUrl()))
                 .audioUrl(resolveAudioUrl(post))
                 .movieName(post.getMovieName())
                 .movieRating(post.getMovieRating())
@@ -530,9 +652,8 @@ public class PostServiceImpl implements PostService {
             }
         }
 
-        String handle = authorProfile != null && authorProfile.getUsername() != null
-                ? authorProfile.getUsername()
-                : (post.getUsername() != null && !post.getUsername().contains(" ") ? post.getUsername() : (post.getUser() != null && post.getUser().getEmail() != null ? post.getUser().getEmail().split("@")[0] : "anonymous"));
+        String handle = resolveSafeDisplayUsername(authorProfile, post.getUsername(), post.getUser());
+        boolean isOwner = currentUser != null && post.getUser() != null && currentUser.getId().equals(post.getUser().getId());
 
         return PostResponse.builder()
                 .id(post.getId())
@@ -540,7 +661,9 @@ public class PostServiceImpl implements PostService {
                 .feedItemId("POST_" + post.getId())
                 .feedItemType("POST")
                 .sourceId(post.getId())
-                .authorId(post.getUser() != null ? post.getUser().getId() : null)
+                .pulseItemId(post.getPulseItem() != null ? post.getPulseItem().getId() : null)
+                .authorId(isOwner && post.getUser() != null ? post.getUser().getId() : null)
+                .isOwnPost(isOwner)
                 .username(handle)
                 .title(post.getTitle())
                 .translatedTitle(translatedTitle)
@@ -555,7 +678,7 @@ public class PostServiceImpl implements PostService {
                 .topic(post.getTopic())
                 .type(post.getType())
                 .status(post.getStatus())
-                .imageUrl(com.mka.util.MediaUrlUtils.toAbsoluteUrl(post.getImageUrl()))
+                .imageUrl(com.mka.util.MediaUrlUtils.toCanonicalRelativeUrl(post.getImageUrl()))
                 .audioUrl(resolveAudioUrl(post))
                 .movieName(post.getMovieName())
                 .movieRating(post.getMovieRating())
@@ -631,11 +754,9 @@ public class PostServiceImpl implements PostService {
             }
 
             Profile authorProfile = comment.getUser() == null ? null : profiles.get(comment.getUser().getId());
-            String handle = authorProfile != null && authorProfile.getUsername() != null
-                    ? authorProfile.getUsername()
-                    : (comment.getUser() != null && comment.getUser().getEmail() != null
-                    ? comment.getUser().getEmail().split("@")[0] : "anonymous");
+            String handle = resolveSafeDisplayUsername(authorProfile, null, comment.getUser());
             String topicName = comment.getCustomTopic().getName();
+            boolean isOwner = currentUser != null && comment.getUser() != null && currentUser.getId().equals(comment.getUser().getId());
 
             return PostResponse.builder()
                     .postId("TOPIC_OPINION_" + comment.getId())
@@ -643,7 +764,8 @@ public class PostServiceImpl implements PostService {
                     .feedItemType("TOPIC_OPINION")
                     .sourceId(comment.getId())
                     .topicId(comment.getCustomTopic().getId())
-                    .authorId(comment.getUser() != null ? comment.getUser().getId() : null)
+                    .authorId(isOwner && comment.getUser() != null ? comment.getUser().getId() : null)
+                    .isOwnPost(isOwner)
                     .username(handle)
                     .authorAvatar(comment.getAuthorAvatar())
                     .originalContent(comment.getOriginalContent())
@@ -655,7 +777,7 @@ public class PostServiceImpl implements PostService {
                     .type(comment.getImageUrl() == null || comment.getImageUrl().isBlank()
                             ? PostType.TEXT : PostType.IMAGE)
                     .status(PostStatus.ACTIVE)
-                    .imageUrl(com.mka.util.MediaUrlUtils.toAbsoluteUrl(comment.getImageUrl()))
+                    .imageUrl(com.mka.util.MediaUrlUtils.toCanonicalRelativeUrl(comment.getImageUrl()))
                     .likeCount(comment.getLikeCount() != null ? comment.getLikeCount() : 0L)
                     .commentCount(replyCounts.getOrDefault(comment.getId(), 0L))
                     .reactionCounts(reactionCounts.getOrDefault(comment.getId(), Collections.emptyMap()))
@@ -663,6 +785,92 @@ public class PostServiceImpl implements PostService {
                     .isLikedByCurrentUser(likedCommentIds.contains(comment.getId()))
                     .isSavedByCurrentUser(false)
                     .createdAt(comment.getCreatedAt())
+                    .build();
+        }).toList();
+    }
+
+    private List<PostResponse> mapPulseItemsToFeed(List<PulseItem> pulseItems, User currentUser, String targetLanguage) {
+        if (pulseItems.isEmpty()) {
+            return List.of();
+        }
+
+        List<Long> pulseItemIds = pulseItems.stream().map(PulseItem::getId).toList();
+
+        Map<Long, Map<ReactionType, Long>> reactionCounts = new HashMap<>();
+        for (PulseReactionRepository.PulseReactionCountProjection proj
+                : pulseReactionRepository.findReactionCountsByPulseItemIdIn(pulseItemIds)) {
+            reactionCounts.computeIfAbsent(proj.getPulseItemId(), ignored -> new EnumMap<>(ReactionType.class))
+                    .put(proj.getReactionType(), proj.getCount());
+        }
+
+        Map<Long, ReactionType> userReactions = currentUser == null ? Collections.emptyMap()
+                : pulseReactionRepository.findByUserIdAndPulseItemIdIn(currentUser.getId(), pulseItemIds).stream()
+                .collect(Collectors.toMap(
+                        reaction -> reaction.getPulseItem().getId(),
+                        com.mka.entity.PulseReaction::getReactionType,
+                        (left, right) -> left));
+
+        return pulseItems.stream().map(item -> {
+            String translatedContent = item.getContent() != null ? item.getContent() : (item.getSummary() != null ? item.getSummary() : item.getTitle());
+            String translatedTitle = item.getTitle();
+
+            if (targetLanguage != null && !"EN".equalsIgnoreCase(targetLanguage) && translationService != null) {
+                if (translatedContent != null && !translatedContent.isBlank()) {
+                    try {
+                        TranslationResponse response = translationService.translateForDisplay(
+                                translatedContent, "EN", targetLanguage);
+                        if (response != null && response.getTranslatedText() != null) {
+                            translatedContent = response.getTranslatedText();
+                        }
+                    } catch (Throwable ex) {
+                        log.warn("Pulse content translation skipped/failed [Pulse ID: {}]: {}", item.getId(), ex.getMessage());
+                    }
+                }
+                if (translatedTitle != null && !translatedTitle.isBlank()) {
+                    try {
+                        TranslationResponse titleResp = translationService.translateForDisplay(
+                                translatedTitle, "EN", targetLanguage);
+                        if (titleResp != null && titleResp.getTranslatedText() != null) {
+                            translatedTitle = titleResp.getTranslatedText();
+                        }
+                    } catch (Throwable ex) {
+                        log.warn("Pulse title translation skipped/failed [Pulse ID: {}]: {}", item.getId(), ex.getMessage());
+                    }
+                }
+            }
+
+            String sourceName = item.getSourceName() != null && !item.getSourceName().isBlank()
+                    ? item.getSourceName() : "Awaaj Pulse";
+
+            return PostResponse.builder()
+                    .id(item.getId())
+                    .postId("PULSE_" + item.getId())
+                    .feedItemId("PULSE_" + item.getId())
+                    .feedItemType("PULSE_DISCUSSION")
+                    .sourceId(item.getId())
+                    .pulseItemId(item.getId())
+                    .authorId(null)
+                    .username(sourceName)
+                    .title(item.getTitle())
+                    .translatedTitle(translatedTitle)
+                    .summary(item.getSummary())
+                    .authorAvatar(null)
+                    .originalContent(item.getContent() != null ? item.getContent() : (item.getSummary() != null ? item.getSummary() : item.getTitle()))
+                    .translatedContent(translatedContent)
+                    .originalLanguage("EN")
+                    .displayLanguage(targetLanguage != null ? targetLanguage : "EN")
+                    .topic(item.getTopic())
+                    .subtopic(item.getSubtopic())
+                    .type(item.getImageUrl() != null && !item.getImageUrl().isBlank() ? PostType.IMAGE : PostType.TEXT)
+                    .status(PostStatus.ACTIVE)
+                    .imageUrl(com.mka.util.MediaUrlUtils.toAbsoluteUrl(item.getImageUrl()))
+                    .likeCount(item.getLikeCount() != null ? item.getLikeCount() : 0L)
+                    .commentCount(item.getCommentCount() != null ? item.getCommentCount() : 0L)
+                    .reactionCounts(reactionCounts.getOrDefault(item.getId(), Collections.emptyMap()))
+                    .userReaction(userReactions.get(item.getId()))
+                    .isLikedByCurrentUser(userReactions.containsKey(item.getId()))
+                    .isSavedByCurrentUser(false)
+                    .createdAt(item.getPublishedAt() != null ? item.getPublishedAt() : item.getCreatedAt())
                     .build();
         }).toList();
     }
@@ -688,5 +896,45 @@ public class PostServiceImpl implements PostService {
         if (text.matches(".*[\\u0600-\\u06FF].*")) return "UR";
 
         return fallbackLang != null ? fallbackLang : "EN";
+    }
+
+    private void validatePostContent(CreatePostRequest request) {
+        if (request == null) {
+            throw new IllegalArgumentException("Post request cannot be null.");
+        }
+        boolean hasText = (request.getContent() != null && !request.getContent().trim().isBlank())
+                || (request.getTitle() != null && !request.getTitle().trim().isBlank())
+                || (request.getDescription() != null && !request.getDescription().trim().isBlank())
+                || (request.getSummary() != null && !request.getSummary().trim().isBlank())
+                || (request.getCaption() != null && !request.getCaption().trim().isBlank());
+
+        boolean hasImage = request.getImageUrl() != null && !request.getImageUrl().trim().isBlank();
+        boolean hasAudio = request.getAudioUrl() != null && !request.getAudioUrl().trim().isBlank();
+        boolean hasMusicTrack = request.getMusicTrackId() != null;
+
+        if (!hasText && !hasImage && !hasAudio && !hasMusicTrack) {
+            throw new IllegalArgumentException("Post must contain text content or a supported attachment (image or audio).");
+        }
+
+        if (hasImage) {
+            String canonicalMediaUrl = com.mka.util.MediaUrlUtils.validateAndCanonicalizeMediaUrl(request.getImageUrl());
+            request.setImageUrl(canonicalMediaUrl);
+        }
+    }
+
+    private String resolveSafeDisplayUsername(Profile profile, String storedUsername, User user) {
+        if (profile != null && profile.getUsername() != null && !profile.getUsername().isBlank()) {
+            String u = profile.getUsername().trim();
+            if (!u.contains("@") || !u.contains(".")) {
+                return u.startsWith("@") ? u : "@" + u;
+            }
+        }
+        if (storedUsername != null && !storedUsername.isBlank()) {
+            String u = storedUsername.trim();
+            if (!u.contains("@") && !u.contains(" ") && !u.equalsIgnoreCase("anonymous") && !u.startsWith("user_")) {
+                return u.startsWith("@") ? u : "@" + u;
+            }
+        }
+        return "Anonymous";
     }
 }

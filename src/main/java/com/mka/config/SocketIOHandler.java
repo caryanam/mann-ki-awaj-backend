@@ -49,7 +49,7 @@ public class SocketIOHandler {
                             if (user != null && Boolean.TRUE.equals(user.getActive())) {
                                 String userHandle = profileRepository.findByUser(user)
                                         .map(p -> p.getUsername())
-                                        .orElse(user.getEmail() != null ? user.getEmail().split("@")[0] : "user_" + user.getId());
+                                        .filter(u -> u != null && !u.isBlank() && !u.contains("@")).orElse("@anonymous");
 
                                 client.set("authenticatedUserId", user.getId());
                                 client.set("authenticatedUserEmail", user.getEmail());

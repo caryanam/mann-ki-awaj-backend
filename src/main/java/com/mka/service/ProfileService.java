@@ -21,4 +21,10 @@ public interface ProfileService {
     void deleteProfile(Long userId);
 
     com.mka.dto.response.UsernameAvailabilityResponse checkUsernameAvailability(String username, Long currentUserId);
+
+    com.mka.dto.response.ProfileStatsResponse getMyProfileStats(Long userId);
+
+    java.util.List<com.mka.dto.response.TopTopicResponse> getMyTopTopics(Long userId);
+
+    java.util.List<com.mka.dto.response.UserActivityResponse> getMyRecentActivity(Long userId);
 }

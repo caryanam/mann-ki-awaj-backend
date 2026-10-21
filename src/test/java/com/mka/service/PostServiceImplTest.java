@@ -74,6 +74,12 @@ class PostServiceImplTest {
     @Mock
     private CommentReactionRepository commentReactionRepository;
 
+    @Mock
+    private PulseItemRepository pulseItemRepository;
+
+    @Mock
+    private PulseReactionRepository pulseReactionRepository;
+
     @InjectMocks
     private PostServiceImpl postService;
 
@@ -317,5 +323,111 @@ class PostServiceImplTest {
                 .build();
 
         assertThrows(IllegalArgumentException.class, () -> postService.createPost("test@example.com", request));
+    }
+
+    @Test
+    void testCreatePost_ImageOnly_Success() {
+        CreatePostRequest request = CreatePostRequest.builder()
+                .content("")
+                .imageUrl("/uploads/sample_car.png")
+                .topic("SPORT_CAR")
+                .build();
+
+        Post imagePost = Post.builder()
+                .id(101L)
+                .user(testUser)
+                .authorAvatar("avatar_default")
+                .originalContent("")
+                .originalLanguage("EN")
+                .topic("SPORT_CAR")
+                .type(PostType.IMAGE)
+                .imageUrl("/uploads/sample_car.png")
+                .status(PostStatus.ACTIVE)
+                .likeCount(0L)
+                .commentCount(0L)
+                .createdAt(Instant.now())
+                .build();
+
+        when(userRepository.findByEmail("test@example.com")).thenReturn(Optional.of(testUser));
+        when(profileRepository.findByUser(testUser)).thenReturn(Optional.of(testProfile));
+        when(postRepository.save(any(Post.class))).thenReturn(imagePost);
+
+        PostResponse response = postService.createPost("test@example.com", request);
+
+        assertNotNull(response);
+        assertEquals(101L, response.getId());
+        assertEquals("", response.getOriginalContent());
+        assertEquals(PostType.IMAGE, response.getType());
+        assertNotNull(response.getImageUrl());
+        verify(postRepository).save(any(Post.class));
+    }
+
+    @Test
+    void testCreatePost_CompletelyEmpty_ThrowsException() {
+        CreatePostRequest request = CreatePostRequest.builder()
+                .content("")
+                .imageUrl("")
+                .audioUrl("")
+                .build();
+
+        assertThrows(IllegalArgumentException.class, () -> postService.createPost("test@example.com", request));
+        verify(postRepository, never()).save(any(Post.class));
+    }
+
+    @Test
+    void testCreatePost_WhitespaceOnlyWithoutMedia_ThrowsException() {
+        CreatePostRequest request = CreatePostRequest.builder()
+                .content("    ")
+                .imageUrl(null)
+                .audioUrl(null)
+                .build();
+
+        assertThrows(IllegalArgumentException.class, () -> postService.createPost("test@example.com", request));
+        verify(postRepository, never()).save(any(Post.class));
+    }
+
+    @Test
+    void testCreatePost_SafePseudonym_DoesNotExposeEmail() {
+        User userWithoutHandle = User.builder()
+                .fullName("John Sensitive Doe")
+                .email("john.sensitive@secretcorp.com")
+                .password("encoded_pass")
+                .role(Role.USER)
+                .active(true)
+                .deleted(false)
+                .build();
+        userWithoutHandle.setId(77L);
+
+        CreatePostRequest request = CreatePostRequest.builder()
+                .content("Anonymous post test")
+                .topic("GENERAL")
+                .build();
+
+        Post createdPost = Post.builder()
+                .id(202L)
+                .user(userWithoutHandle)
+                .username("user_77")
+                .authorAvatar("avatar_default")
+                .originalContent("Anonymous post test")
+                .originalLanguage("EN")
+                .topic("GENERAL")
+                .type(PostType.TEXT)
+                .status(PostStatus.ACTIVE)
+                .likeCount(0L)
+                .commentCount(0L)
+                .createdAt(Instant.now())
+                .build();
+
+        when(userRepository.findByEmail("john.sensitive@secretcorp.com")).thenReturn(Optional.of(userWithoutHandle));
+        when(profileRepository.findByUser(userWithoutHandle)).thenReturn(Optional.empty());
+        when(postRepository.save(any(Post.class))).thenReturn(createdPost);
+
+        PostResponse response = postService.createPost("john.sensitive@secretcorp.com", request);
+
+        assertNotNull(response);
+        assertEquals("user_77", response.getUsername());
+        assertFalse(response.getUsername().contains("john"));
+        assertFalse(response.getUsername().contains("sensitive"));
+        assertFalse(response.getUsername().contains("@"));
     }
 }

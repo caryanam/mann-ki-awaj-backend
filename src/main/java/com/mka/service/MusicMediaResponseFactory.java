@@ -89,6 +89,9 @@ public final class MusicMediaResponseFactory {
                     position += transferred;
                     remaining -= transferred;
                 }
+            } catch (java.io.IOException ex) {
+                // Client aborted, skipped track, or closed connection (ClientAbortException / broken pipe).
+                // Handle quietly without letting an unhandled exception propagate as a 500 error.
             }
         };
     }

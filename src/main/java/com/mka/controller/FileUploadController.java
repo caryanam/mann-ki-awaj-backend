@@ -9,6 +9,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -44,7 +45,7 @@ public class FileUploadController {
 
         String imageUrl = aiService.moderateAndSaveImage(file, currentUser);
 
-        Map<String, String> data = Map.of("imageUrl", MediaUrlUtils.toAbsoluteUrl(imageUrl));
+        Map<String, String> data = Map.of("imageUrl", MediaUrlUtils.toCanonicalRelativeUrl(imageUrl));
 
         return ResponseEntity.ok(
                 ApiResponse.<Map<String, String>>builder()
@@ -55,14 +56,51 @@ public class FileUploadController {
         );
     }
 
+    private static final Map<String, String> UPLOAD_AUDIO_TYPES = Map.of(
+            "mp3", "audio/mpeg",
+            "m4a", "audio/mp4",
+            "aac", "audio/aac",
+            "wav", "audio/wav",
+            "flac", "audio/flac",
+            "ogg", "audio/ogg",
+            "opus", "audio/opus",
+            "webm", "audio/webm",
+            "weba", "audio/webm"
+    );
+
     @GetMapping("/uploads/{filename:.+}")
     @Operation(summary = "Stream or download uploaded media file")
-    public ResponseEntity<byte[]> getUploadedFile(@PathVariable String filename) {
+    public ResponseEntity<?> getUploadedFile(
+            @PathVariable String filename,
+            @RequestHeader(value = HttpHeaders.RANGE, required = false) String rangeHeader) {
         Path file = resolveSafeUploadPath(filename);
         if (file == null) {
             return ResponseEntity.badRequest()
                     .header(HttpHeaders.CONTENT_TYPE, "text/plain;charset=UTF-8")
                     .body("Invalid file name".getBytes(StandardCharsets.UTF_8));
+        }
+
+        String audioMime = getAudioMimeType(filename);
+
+        if (audioMime != null) {
+            if (!Files.exists(file) || !Files.isRegularFile(file)) {
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
+            }
+            try {
+                com.mka.service.MusicStorageService.StoredMusicResource media =
+                        new com.mka.service.MusicStorageService.StoredMusicResource(
+                                new org.springframework.core.io.FileSystemResource(file),
+                                audioMime,
+                                Files.size(file)
+                        );
+                return com.mka.service.MusicMediaResponseFactory.audio(
+                        media,
+                        rangeHeader,
+                        org.springframework.http.CacheControl.maxAge(java.time.Duration.ofDays(365)).cachePublic()
+                );
+            } catch (Exception ex) {
+                return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
+            }
         }
 
         try {
@@ -91,11 +129,6 @@ public class FileUploadController {
                 if (filename.toLowerCase().endsWith(".png")) contentType = "image/png";
                 else if (filename.toLowerCase().endsWith(".webp")) contentType = "image/webp";
                 else if (filename.toLowerCase().endsWith(".gif")) contentType = "image/gif";
-                else if (filename.toLowerCase().endsWith(".wav")) contentType = "audio/wav";
-                else if (filename.toLowerCase().endsWith(".mp3")) contentType = "audio/mpeg";
-                else if (filename.toLowerCase().endsWith(".m4a")) contentType = "audio/mp4";
-                else if (filename.toLowerCase().endsWith(".ogg")) contentType = "audio/ogg";
-                else if (filename.toLowerCase().endsWith(".webm")) contentType = "audio/webm";
                 else contentType = "image/jpeg";
             }
 
@@ -116,6 +149,19 @@ public class FileUploadController {
                     .header(HttpHeaders.CONTENT_TYPE, "image/svg+xml")
                     .body(svgFallback.getBytes(StandardCharsets.UTF_8));
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    public <T> ResponseEntity<T> getUploadedFile(String filename) {
+        return (ResponseEntity<T>) getUploadedFile(filename, null);
+    }
+
+    private String getAudioMimeType(String filename) {
+        if (filename == null) return null;
+        int idx = filename.lastIndexOf('.');
+        if (idx < 0) return null;
+        String ext = filename.substring(idx + 1).toLowerCase();
+        return UPLOAD_AUDIO_TYPES.get(ext);
     }
 
     private Path resolveSafeUploadPath(String filename) {

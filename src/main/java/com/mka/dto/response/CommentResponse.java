@@ -19,6 +19,7 @@ public class CommentResponse {
     private Long id;
     private Long postId;
     private Long topicId;
+    private Long pulseItemId;
     private Long parentCommentId;
     private Long authorId;
     private String username;
@@ -32,6 +33,11 @@ public class CommentResponse {
     private long likeCount;
     private Map<ReactionType, Long> reactionCounts;
     private boolean isLikedByCurrentUser;
+    private Boolean isOwnComment;
     private Instant createdAt;
     private List<CommentResponse> replies;
+    private String postTitle;
+    private String topicTitle;
+    private String topic;
+    private Boolean isReply;
 }

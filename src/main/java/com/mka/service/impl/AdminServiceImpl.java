@@ -402,9 +402,6 @@ public class AdminServiceImpl implements AdminService {
             String u = profile.getUsername().trim();
             return u.startsWith("@") ? u.substring(1) : u;
         }
-        if (user.getEmail() != null && user.getEmail().contains("@")) {
-            return user.getEmail().split("@")[0];
-        }
         return "user_" + user.getId();
     }
 

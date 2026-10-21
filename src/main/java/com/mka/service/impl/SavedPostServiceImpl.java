@@ -72,7 +72,7 @@ public class SavedPostServiceImpl implements SavedPostService {
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found with email: " + email));
 
-        Page<SavedPost> savedPosts = savedPostRepository.findByUserIdOrderByCreatedAtDesc(user.getId(), pageable);
+        Page<SavedPost> savedPosts = savedPostRepository.findActiveSavedPostsByUserId(user.getId(), pageable);
         return savedPosts.map(sp -> mapPostToResponse(sp.getPost(), user));
     }
 

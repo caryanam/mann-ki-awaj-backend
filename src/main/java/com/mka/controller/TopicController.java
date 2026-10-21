@@ -14,6 +14,13 @@ import java.util.List;
 import java.util.Map;
 import com.mka.enums.PostTopic;
 
+import com.mka.entity.Profile;
+import com.mka.entity.User;
+import com.mka.repository.ProfileRepository;
+import com.mka.repository.UserRepository;
+import com.mka.util.PrincipalUtils;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+
 @RestController
 @RequestMapping("/api/topics")
 @RequiredArgsConstructor
@@ -21,6 +28,52 @@ public class TopicController {
 
     private final CustomTopicRepository customTopicRepository;
     private final CommentRepository commentRepository;
+    private final UserRepository userRepository;
+    private final ProfileRepository profileRepository;
+
+    @GetMapping("/me")
+    public ResponseEntity<Map<String, Object>> getMyTopics(
+            @AuthenticationPrincipal Object principalObj,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        String email = PrincipalUtils.resolveUsername(principalObj);
+        if (email == null) {
+            Map<String, Object> err = new HashMap<>();
+            err.put("success", false);
+            err.put("message", "Authentication required");
+            return ResponseEntity.status(org.springframework.http.HttpStatus.UNAUTHORIZED).body(err);
+        }
+
+        User user = userRepository.findByEmail(email).orElse(null);
+        if (user == null) {
+            Map<String, Object> err = new HashMap<>();
+            err.put("success", false);
+            err.put("message", "User not found");
+            return ResponseEntity.status(org.springframework.http.HttpStatus.NOT_FOUND).body(err);
+        }
+
+        Profile profile = profileRepository.findByUser(user).orElse(null);
+        String username = profile != null && profile.getUsername() != null ? profile.getUsername() : user.getUsername();
+        String cleanUsername = username != null ? username.replace("@", "").trim() : "";
+
+        List<CustomTopic> topics = customTopicRepository.findByCreatedByUsernameClean(cleanUsername);
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("success", true);
+        response.put("data", topics.stream().map(topic -> {
+            Map<String, Object> item = new HashMap<>();
+            item.put("id", topic.getId());
+            item.put("name", topic.getName());
+            item.put("label", topic.getLabel());
+            item.put("icon", topic.getIcon());
+            item.put("createdByUsername", topic.getCreatedByUsername());
+            item.put("parentTopic", topic.getParentTopic());
+            item.put("createdAt", topic.getCreatedAt());
+            item.put("commentCount", commentRepository.countByCustomTopicIdAndStatus(topic.getId(), CommentStatus.ACTIVE));
+            return item;
+        }).toList());
+        return ResponseEntity.ok(response);
+    }
 
     @GetMapping
     public ResponseEntity<Map<String, Object>> getAllTopics(

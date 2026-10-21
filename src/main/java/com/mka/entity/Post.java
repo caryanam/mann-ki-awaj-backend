@@ -20,6 +20,10 @@ public class Post {
     @JoinColumn(name = "user_id", nullable = false)
     private User user;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "pulse_item_id")
+    private PulseItem pulseItem;
+
     @Column(length = 100)
     private String username;
 
@@ -137,6 +141,9 @@ public class Post {
     public User getUser() { return user; }
     public void setUser(User user) { this.user = user; }
 
+    public PulseItem getPulseItem() { return pulseItem; }
+    public void setPulseItem(PulseItem pulseItem) { this.pulseItem = pulseItem; }
+
     public String getUsername() { return username; }
     public void setUsername(String username) { this.username = username; }
 
@@ -214,6 +221,7 @@ public class Post {
     public static class PostBuilder {
         private Long id;
         private User user;
+        private PulseItem pulseItem;
         private String username;
         private String title;
         private String summary;
@@ -241,6 +249,7 @@ public class Post {
 
         public PostBuilder id(Long id) { this.id = id; return this; }
         public PostBuilder user(User user) { this.user = user; return this; }
+        public PostBuilder pulseItem(PulseItem pulseItem) { this.pulseItem = pulseItem; return this; }
         public PostBuilder username(String username) { this.username = username; return this; }
         public PostBuilder title(String title) { this.title = title; return this; }
         public PostBuilder summary(String summary) { this.summary = summary; return this; }
@@ -270,6 +279,7 @@ public class Post {
             Post post = new Post();
             post.setId(id);
             post.setUser(user);
+            post.setPulseItem(pulseItem);
             post.setUsername(username);
             post.setTitle(title);
             post.setSummary(summary);

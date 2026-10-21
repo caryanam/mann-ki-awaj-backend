@@ -4,5 +4,6 @@ public enum PostType {
     TEXT,
     IMAGE,
     AUDIO_TRANSCRIPT,
-    VOICE_NOTE
+    VOICE_NOTE,
+    AUDIO
 }

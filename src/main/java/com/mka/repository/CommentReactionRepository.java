@@ -28,4 +28,8 @@ public interface CommentReactionRepository extends JpaRepository<CommentReaction
 
     @org.springframework.data.jpa.repository.Query("SELECT r FROM CommentReaction r WHERE r.user.id = :userId AND r.comment.id IN :commentIds")
     List<CommentReaction> findByUserIdAndCommentIdIn(@org.springframework.data.repository.query.Param("userId") Long userId, @org.springframework.data.repository.query.Param("commentIds") List<Long> commentIds);
+
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.data.jpa.repository.Query("DELETE FROM CommentReaction r WHERE r.comment.id IN :commentIds")
+    void deleteByCommentIdIn(@org.springframework.data.repository.query.Param("commentIds") java.util.Collection<Long> commentIds);
 }

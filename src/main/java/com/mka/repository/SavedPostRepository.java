@@ -22,4 +22,10 @@ public interface SavedPostRepository extends JpaRepository<SavedPost, Long> {
 
     @Query("SELECT s.post.id FROM SavedPost s WHERE s.user.id = :userId AND s.post.id IN :postIds")
     List<Long> findSavedPostIdsByUserIdAndPostIdIn(@Param("userId") Long userId, @Param("postIds") List<Long> postIds);
+
+    @Query("SELECT COUNT(s) FROM SavedPost s WHERE s.user.id = :userId AND s.post.status = com.mka.enums.PostStatus.ACTIVE")
+    long countActiveSavedPostsByUserId(@Param("userId") Long userId);
+
+    @Query("SELECT s FROM SavedPost s WHERE s.user.id = :userId AND s.post.status = com.mka.enums.PostStatus.ACTIVE ORDER BY s.createdAt DESC")
+    Page<SavedPost> findActiveSavedPostsByUserId(@Param("userId") Long userId, Pageable pageable);
 }

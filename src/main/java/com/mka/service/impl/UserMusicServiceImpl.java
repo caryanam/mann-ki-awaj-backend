@@ -146,7 +146,7 @@ UserMusicServiceImpl implements UserMusicService {
                 .privateCoverUrl(track.getCoverStorageKey() == null ? null
                         : com.mka.util.MediaUrlUtils.toAbsoluteUrl("/api/music/my-tracks/" + track.getId() + "/cover"))
                 .publicAudioUrl(published ? com.mka.util.MediaUrlUtils.toAbsoluteUrl("/media/music/audio/" + track.getAudioStorageKey()) : null)
-                .publicCoverUrl(published && track.getCoverStorageKey() != null
+                .publicCoverUrl(published && track.getCoverStorageKey() != null && storage.publicCoverExists(track.getCoverStorageKey())
                         ? com.mka.util.MediaUrlUtils.toAbsoluteUrl("/media/music/covers/" + track.getCoverStorageKey()) : null)
                 .durationSeconds(track.getDurationSeconds()).rejectionReason(track.getRejectionReason())
                 .createdAt(track.getCreatedAt()).updatedAt(track.getUpdatedAt())

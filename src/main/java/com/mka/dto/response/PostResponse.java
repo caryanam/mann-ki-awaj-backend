@@ -24,6 +24,7 @@ public class PostResponse {
     private String feedItemType;
     private Long sourceId;
     private Long topicId;
+    private Long pulseItemId;
     private Long authorId;
     private String username;
     private String title;
@@ -53,6 +54,7 @@ public class PostResponse {
     private ReactionType userReaction;
     private boolean isLikedByCurrentUser;
     private boolean isSavedByCurrentUser;
+    private Boolean isOwnPost;
     private Boolean isMusicCommunity;
     private Long musicTrackId;
     private Instant createdAt;

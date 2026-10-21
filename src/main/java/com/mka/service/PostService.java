@@ -18,9 +18,19 @@ public interface PostService {
     }
 
 
+    Page<PostResponse> getPostsByPulseItemId(String email, Long pulseItemId, Pageable pageable);
+
+    default Page<PostResponse> getPostsByPulseItemId(Long pulseItemId, Pageable pageable) {
+        return getPostsByPulseItemId(null, pulseItemId, pageable);
+    }
+
     PostResponse getPostById(String email, Long id);
 
     PostResponse updatePost(String email, Long id, UpdatePostRequest request);
 
     void deletePost(String email, Long id);
+
+    Page<PostResponse> getMyPosts(String email, Pageable pageable);
+
+    Page<PostResponse> getLikedPosts(String email, Pageable pageable);
 }

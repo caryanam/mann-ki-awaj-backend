@@ -1,11 +1,11 @@
 package com.mka.controller;
 
-import com.mka.config.UserPrincipal;
 import com.mka.dto.request.CreateReportRequest;
 import com.mka.dto.response.ApiResponse;
 import com.mka.dto.response.ReportResponse;
 import com.mka.enums.ReportReason;
 import com.mka.service.ReportService;
+import com.mka.util.PrincipalUtils;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -30,11 +30,21 @@ public class ReportController {
     @PostMapping("/reports/post/{postId}")
     @Operation(summary = "Report a post for hate speech, abuse or violation")
     public ResponseEntity<ApiResponse<ReportResponse>> reportPost(
-            @AuthenticationPrincipal UserPrincipal principal,
+            @AuthenticationPrincipal Object principalObj,
             @PathVariable Long postId,
             @Valid @RequestBody CreateReportRequest request) {
 
-        ReportResponse report = reportService.reportPost(principal.getUsername(), postId, request);
+        String email = PrincipalUtils.resolveUsername(principalObj);
+        if (email == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(
+                    ApiResponse.<ReportResponse>builder()
+                            .success(false)
+                            .message("Authentication required")
+                            .build()
+            );
+        }
+
+        ReportResponse report = reportService.reportPost(email, postId, request);
         return ResponseEntity.status(HttpStatus.CREATED).body(
                 ApiResponse.<ReportResponse>builder()
                         .success(true)
@@ -47,11 +57,21 @@ public class ReportController {
     @PostMapping("/reports/comment/{commentId}")
     @Operation(summary = "Report a comment for hate speech, abuse or violation")
     public ResponseEntity<ApiResponse<ReportResponse>> reportComment(
-            @AuthenticationPrincipal UserPrincipal principal,
+            @AuthenticationPrincipal Object principalObj,
             @PathVariable Long commentId,
             @Valid @RequestBody CreateReportRequest request) {
 
-        ReportResponse report = reportService.reportComment(principal.getUsername(), commentId, request);
+        String email = PrincipalUtils.resolveUsername(principalObj);
+        if (email == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(
+                    ApiResponse.<ReportResponse>builder()
+                            .success(false)
+                            .message("Authentication required")
+                            .build()
+            );
+        }
+
+        ReportResponse report = reportService.reportComment(email, commentId, request);
         return ResponseEntity.status(HttpStatus.CREATED).body(
                 ApiResponse.<ReportResponse>builder()
                         .success(true)
@@ -64,11 +84,21 @@ public class ReportController {
     @GetMapping("/reports/my-reports")
     @Operation(summary = "Get current user's submitted report history")
     public ResponseEntity<ApiResponse<Page<ReportResponse>>> getMyReports(
-            @AuthenticationPrincipal UserPrincipal principal,
+            @AuthenticationPrincipal Object principalObj,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
 
-        Page<ReportResponse> reports = reportService.getMyReports(principal.getUsername(), PageRequest.of(page, size));
+        String email = PrincipalUtils.resolveUsername(principalObj);
+        if (email == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(
+                    ApiResponse.<Page<ReportResponse>>builder()
+                            .success(false)
+                            .message("Authentication required")
+                            .build()
+            );
+        }
+
+        Page<ReportResponse> reports = reportService.getMyReports(email, PageRequest.of(page, size));
         return ResponseEntity.ok(
                 ApiResponse.<Page<ReportResponse>>builder()
                         .success(true)

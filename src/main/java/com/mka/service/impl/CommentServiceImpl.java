@@ -6,8 +6,11 @@ import com.mka.entity.Comment;
 import com.mka.entity.CustomTopic;
 import com.mka.entity.Post;
 import com.mka.entity.Profile;
+import com.mka.entity.PulseItem;
 import com.mka.entity.User;
 import com.mka.enums.CommentStatus;
+import com.mka.enums.ModerationStatus;
+import com.mka.enums.PublicationStatus;
 import com.mka.enums.NotificationType;
 import com.mka.enums.PostStatus;
 import com.mka.enums.ReactionType;
@@ -18,6 +21,7 @@ import com.mka.repository.CommentRepository;
 import com.mka.repository.CustomTopicRepository;
 import com.mka.repository.PostRepository;
 import com.mka.repository.ProfileRepository;
+import com.mka.repository.PulseItemRepository;
 import com.mka.repository.UserRepository;
 import com.mka.service.AiService;
 import com.mka.service.CommentService;
@@ -29,6 +33,8 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
 
 import java.util.EnumMap;
 import java.util.List;
@@ -42,6 +48,7 @@ public class CommentServiceImpl implements CommentService {
     private final CommentRepository commentRepository;
     private final CustomTopicRepository customTopicRepository;
     private final PostRepository postRepository;
+    private final PulseItemRepository pulseItemRepository;
     private final UserRepository userRepository;
     private final ProfileRepository profileRepository;
     private final CommentLikeRepository commentLikeRepository;
@@ -65,15 +72,15 @@ public class CommentServiceImpl implements CommentService {
         Profile userProfile = profileRepository.findByUser(user).orElse(null);
         String avatar = userProfile != null && userProfile.getAvatar() != null
                 ? userProfile.getAvatar() : "avatar_default";
-        String senderHandle = userProfile != null && userProfile.getUsername() != null
-                ? (userProfile.getUsername().startsWith("@") ? userProfile.getUsername() : "@" + userProfile.getUsername())
-                : (user.getUsername() != null ? (user.getUsername().startsWith("@") ? user.getUsername() : "@" + user.getUsername()) : "@user");
+        String safeHandle = resolveSafeDisplayUsername(userProfile, null, user);
+        String senderHandle = safeHandle.startsWith("@") ? safeHandle : "@" + safeHandle;
 
         Comment comment = Comment.builder()
                 .post(post)
                 .user(user)
                 .authorAvatar(avatar)
-                .originalContent(request.getContent())
+                .originalContent(request.getContent() != null ? request.getContent() : "")
+                .imageUrl(request.getImageUrl() != null && !request.getImageUrl().trim().isBlank() ? request.getImageUrl().trim() : null)
                 .originalLanguage(request.getOriginalLanguage() != null ? request.getOriginalLanguage() : "EN")
                 .status(CommentStatus.ACTIVE)
                 .likeCount(0L)
@@ -116,12 +123,50 @@ public class CommentServiceImpl implements CommentService {
                 .authorAvatar(avatar)
                 .originalContent(request.getContent())
                 .imageUrl(request.getImageUrl())
-                .imageUrl(request.getImageUrl())
                 .originalLanguage(request.getOriginalLanguage() != null ? request.getOriginalLanguage() : "EN")
                 .status(CommentStatus.ACTIVE)
                 .likeCount(0L)
                 .build();
         return mapToResponse(commentRepository.save(comment), user);
+    }
+
+    @Override
+    @Transactional
+    public CommentResponse createPulseComment(String email, Long pulseItemId, CreateCommentRequest request) {
+        validateNewComment(request);
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found with email: " + email));
+
+        PulseItem pulseItem = pulseItemRepository.findByIdAndPublicationStatusAndModerationStatus(
+                pulseItemId, PublicationStatus.PUBLISHED, ModerationStatus.VISIBLE)
+                .orElseThrow(() -> new ResourceNotFoundException("Pulse item not found or not available for discussion: " + pulseItemId));
+
+        if (pulseItem.getPublishedAt() != null && pulseItem.getPublishedAt().isAfter(java.time.Instant.now())) {
+            throw new ResourceNotFoundException("Pulse item not found or not available for discussion: " + pulseItemId);
+        }
+
+        moderateTextIfPresent(user, request);
+
+        Profile userProfile = profileRepository.findByUser(user).orElse(null);
+        String avatar = userProfile != null && userProfile.getAvatar() != null
+                ? userProfile.getAvatar() : "avatar_default";
+
+        Comment comment = Comment.builder()
+                .pulseItem(pulseItem)
+                .user(user)
+                .authorAvatar(avatar)
+                .originalContent(request.getContent())
+                .imageUrl(request.getImageUrl())
+                .originalLanguage(request.getOriginalLanguage() != null ? request.getOriginalLanguage() : "EN")
+                .status(CommentStatus.ACTIVE)
+                .likeCount(0L)
+                .build();
+
+        Comment savedComment = commentRepository.save(comment);
+
+        pulseItemRepository.incrementCommentCount(pulseItemId);
+
+        return mapToResponse(savedComment, user);
     }
 
     @Override
@@ -134,19 +179,31 @@ public class CommentServiceImpl implements CommentService {
         Comment parentComment = commentRepository.findByIdAndStatus(commentId, CommentStatus.ACTIVE)
                 .orElseThrow(() -> new ResourceNotFoundException("Comment not found with id: " + commentId));
 
+        if (parentComment.getPulseItem() != null) {
+            PulseItem parentPulse = parentComment.getPulseItem();
+            if (parentPulse.getPublicationStatus() != PublicationStatus.PUBLISHED
+                    || parentPulse.getModerationStatus() != ModerationStatus.VISIBLE
+                    || (parentPulse.getPublishedAt() != null && parentPulse.getPublishedAt().isAfter(Instant.now()))) {
+                throw new IllegalArgumentException("Cannot reply to a comment on an unpublished or hidden Pulse item");
+            }
+        }
+
         moderateTextIfPresent(user, request);
 
         Profile userProfile = profileRepository.findByUser(user).orElse(null);
         String avatar = userProfile != null && userProfile.getAvatar() != null
                 ? userProfile.getAvatar() : "avatar_default";
-        String senderHandle = userProfile != null && userProfile.getUsername() != null
-                ? (userProfile.getUsername().startsWith("@") ? userProfile.getUsername() : "@" + userProfile.getUsername())
-                : (user.getUsername() != null ? (user.getUsername().startsWith("@") ? user.getUsername() : "@" + user.getUsername()) : "@user");
+        String safeHandle = resolveSafeDisplayUsername(userProfile, null, user);
+        String senderHandle = safeHandle.startsWith("@") ? safeHandle : "@" + safeHandle;
+
+        // Normalize replies to the existing supported one-level nesting model
+        Comment rootParent = parentComment.getParentComment() != null ? parentComment.getParentComment() : parentComment;
 
         Comment reply = Comment.builder()
-                .post(parentComment.getPost())
-                .customTopic(parentComment.getCustomTopic())
-                .parentComment(parentComment)
+                .post(rootParent.getPost())
+                .customTopic(rootParent.getCustomTopic())
+                .pulseItem(rootParent.getPulseItem())
+                .parentComment(rootParent)
                 .user(user)
                 .authorAvatar(avatar)
                 .originalContent(request.getContent())
@@ -158,19 +215,24 @@ public class CommentServiceImpl implements CommentService {
 
         Comment savedReply = commentRepository.save(reply);
 
-        Post post = parentComment.getPost();
+        Post post = rootParent.getPost();
         if (post != null) {
             postRepository.incrementCommentCount(post.getId());
+        } else if (rootParent.getPulseItem() != null) {
+            pulseItemRepository.incrementCommentCount(rootParent.getPulseItem().getId());
         }
 
         if (!parentComment.getUser().getId().equals(user.getId())) {
+            Long targetId = post != null ? post.getId()
+                    : (rootParent.getCustomTopic() != null ? rootParent.getCustomTopic().getId()
+                    : (rootParent.getPulseItem() != null ? rootParent.getPulseItem().getId() : null));
             notificationService.createNotification(
                     parentComment.getUser(),
                     user,
                     avatar,
                     NotificationType.REPLY,
                     senderHandle + " replied to your comment",
-                    post != null ? post.getId() : parentComment.getCustomTopic().getId()
+                    targetId
             );
         }
 
@@ -196,6 +258,19 @@ public class CommentServiceImpl implements CommentService {
         User user = email != null ? userRepository.findByEmail(email).orElse(null) : null;
         Page<Comment> rootComments = commentRepository.findByCustomTopicIdAndParentCommentIsNullAndStatus(
                 topicId, CommentStatus.ACTIVE, pageable);
+        return mapCommentPageInBatch(user, rootComments);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<CommentResponse> getCommentsByPulseItemId(String email, Long pulseItemId, Pageable pageable) {
+        pulseItemRepository.findByIdAndPublicationStatusAndModerationStatus(
+                pulseItemId, PublicationStatus.PUBLISHED, ModerationStatus.VISIBLE)
+                .orElseThrow(() -> new ResourceNotFoundException("Pulse item not found with id: " + pulseItemId));
+
+        User user = email != null ? userRepository.findByEmail(email).orElse(null) : null;
+        Page<Comment> rootComments = commentRepository.findByPulseItemIdAndParentCommentIsNullAndStatus(
+                pulseItemId, CommentStatus.ACTIVE, pageable);
         return mapCommentPageInBatch(user, rootComments);
     }
 
@@ -277,14 +352,13 @@ public class CommentServiceImpl implements CommentService {
             boolean isLiked = userLikedCommentIds.contains(c.getId());
 
             Profile authorProfile = c.getUser() != null ? authorProfilesByUserId.get(c.getUser().getId()) : null;
-            String handle = authorProfile != null && authorProfile.getUsername() != null
-                    ? authorProfile.getUsername()
-                    : (c.getUser() != null && c.getUser().getEmail() != null ? c.getUser().getEmail().split("@")[0] : "anonymous");
+            String handle = resolveSafeDisplayUsername(authorProfile, null, c.getUser());
 
             return CommentResponse.builder()
                     .id(c.getId())
                     .postId(c.getPost() != null ? c.getPost().getId() : null)
                     .topicId(c.getCustomTopic() != null ? c.getCustomTopic().getId() : null)
+                    .pulseItemId(c.getPulseItem() != null ? c.getPulseItem().getId() : null)
                     .parentCommentId(c.getParentComment() != null ? c.getParentComment().getId() : null)
                     .authorId(c.getUser() != null ? c.getUser().getId() : null)
                     .username(handle)
@@ -354,6 +428,38 @@ public class CommentServiceImpl implements CommentService {
         if (post != null) {
             postRepository.decrementCommentCount(post.getId());
         }
+        PulseItem pulseItem = comment.getPulseItem();
+        if (pulseItem != null) {
+            pulseItemRepository.decrementCommentCount(pulseItem.getId());
+        }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<CommentResponse> getMyComments(String email, Pageable pageable) {
+        User user = userRepository.findByEmail(email)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found with email: " + email));
+
+        Page<Comment> comments = commentRepository.findByUserIdAndStatus(user.getId(), CommentStatus.ACTIVE, pageable);
+        return comments.map(c -> {
+            CommentResponse resp = mapToResponse(c, user);
+            resp.setIsReply(c.getParentComment() != null);
+            if (c.getPost() != null) {
+                String title = c.getPost().getTitle();
+                if (title == null || title.isBlank()) {
+                    title = c.getPost().getOriginalContent();
+                }
+                if (title != null && title.length() > 60) {
+                    title = title.substring(0, 57) + "...";
+                }
+                resp.setPostTitle(title);
+                resp.setTopic(c.getPost().getTopic());
+            } else if (c.getCustomTopic() != null) {
+                resp.setTopicTitle(c.getCustomTopic().getLabel() != null ? c.getCustomTopic().getLabel() : c.getCustomTopic().getName());
+                resp.setTopic(c.getCustomTopic().getName());
+            }
+            return resp;
+        });
     }
 
     private void validateNewComment(CreateCommentRequest request) {
@@ -363,12 +469,32 @@ public class CommentServiceImpl implements CommentService {
             throw new IllegalArgumentException("Comment text or image is required");
         }
         if (!hasText) request.setContent("");
+        if (hasImage) {
+            String canonicalMediaUrl = com.mka.util.MediaUrlUtils.validateAndCanonicalizeMediaUrl(request.getImageUrl());
+            request.setImageUrl(canonicalMediaUrl);
+        }
     }
 
     private void moderateTextIfPresent(User user, CreateCommentRequest request) {
         if (request.getContent() != null && !request.getContent().trim().isEmpty()) {
             aiService.moderateContent(user, request.getContent(), "COMMENT");
         }
+    }
+
+    private String resolveSafeDisplayUsername(Profile profile, String storedUsername, User user) {
+        if (profile != null && profile.getUsername() != null && !profile.getUsername().isBlank()) {
+            String u = profile.getUsername().trim();
+            if (!u.contains("@") || !u.contains(".")) {
+                return u.startsWith("@") ? u : "@" + u;
+            }
+        }
+        if (storedUsername != null && !storedUsername.isBlank()) {
+            String u = storedUsername.trim();
+            if (!u.contains("@") && !u.contains(" ") && !u.equalsIgnoreCase("anonymous") && !u.startsWith("user_")) {
+                return u.startsWith("@") ? u : "@" + u;
+            }
+        }
+        return "Anonymous";
     }
 
     private CommentResponse mapToResponse(Comment comment, User currentUser) {
@@ -407,22 +533,23 @@ public class CommentServiceImpl implements CommentService {
         boolean isLiked = currentUser != null && commentLikeRepository.existsByCommentIdAndUserId(comment.getId(), currentUser.getId());
 
         Profile authorProfile = comment.getUser() != null ? profileRepository.findByUser(comment.getUser()).orElse(null) : null;
-        String handle = authorProfile != null && authorProfile.getUsername() != null
-                ? authorProfile.getUsername()
-                : (comment.getUser() != null && comment.getUser().getEmail() != null ? comment.getUser().getEmail().split("@")[0] : "anonymous");
+        String handle = resolveSafeDisplayUsername(authorProfile, null, comment.getUser());
+        boolean isOwner = currentUser != null && comment.getUser() != null && currentUser.getId().equals(comment.getUser().getId());
 
         return CommentResponse.builder()
                 .id(comment.getId())
                 .postId(comment.getPost() != null ? comment.getPost().getId() : null)
                 .topicId(comment.getCustomTopic() != null ? comment.getCustomTopic().getId() : null)
+                .pulseItemId(comment.getPulseItem() != null ? comment.getPulseItem().getId() : null)
                 .parentCommentId(comment.getParentComment() != null ? comment.getParentComment().getId() : null)
-                .authorId(comment.getUser().getId())
+                .authorId(isOwner && comment.getUser() != null ? comment.getUser().getId() : null)
+                .isOwnComment(isOwner)
                 .username(handle)
                 .authorUsername(handle)
                 .authorAvatar(comment.getAuthorAvatar())
                 .originalContent(comment.getOriginalContent())
                 .translatedContent(translated)
-                .imageUrl(com.mka.util.MediaUrlUtils.toAbsoluteUrl(comment.getImageUrl()))
+                .imageUrl(com.mka.util.MediaUrlUtils.toCanonicalRelativeUrl(comment.getImageUrl()))
                 .originalLanguage(comment.getOriginalLanguage())
                 .displayLanguage(userLang != null ? userLang : comment.getOriginalLanguage())
                 .likeCount(comment.getLikeCount() != null ? comment.getLikeCount() : 0L)

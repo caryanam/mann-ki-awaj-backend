@@ -16,11 +16,22 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
-@RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class MusicCatalogServiceImpl implements MusicCatalogService {
 
     private final MusicTrackRepository repository;
+    private final com.mka.service.MusicStorageService storageService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public MusicCatalogServiceImpl(MusicTrackRepository repository,
+                                   @org.springframework.beans.factory.annotation.Autowired(required = false) com.mka.service.MusicStorageService storageService) {
+        this.repository = repository;
+        this.storageService = storageService;
+    }
+
+    public MusicCatalogServiceImpl(MusicTrackRepository repository) {
+        this(repository, null);
+    }
 
     @Override
     public Page<MusicTrackResponse> getPublishedTracks(String query, LanguageCode language, MusicMood mood,
@@ -71,7 +82,7 @@ public class MusicCatalogServiceImpl implements MusicCatalogService {
                 .moods(track.getMoods())
                 .genre(track.getGenre())
                 .description(track.getDescription())
-                .coverUrl(track.getCoverStorageKey() == null ? null
+                .coverUrl(track.getCoverStorageKey() == null || (storageService != null && !storageService.publicCoverExists(track.getCoverStorageKey())) ? null
                         : com.mka.util.MediaUrlUtils.toAbsoluteUrl("/media/music/covers/" + track.getCoverStorageKey()))
                 .audioUrl(com.mka.util.MediaUrlUtils.toAbsoluteUrl("/media/music/audio/" + track.getAudioStorageKey()))
                 .durationSeconds(track.getDurationSeconds())

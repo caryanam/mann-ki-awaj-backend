@@ -22,7 +22,7 @@ class MusicFileValidatorTest {
     @BeforeEach
     void setUp() {
         properties = new MusicUploadProperties();
-        validator = new MusicFileValidator(properties);
+        validator = new MusicFileValidator(properties, false);
     }
 
     @Test

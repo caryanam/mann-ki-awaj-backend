@@ -308,7 +308,7 @@ public class AdminMusicManagementServiceImpl implements AdminMusicManagementServ
                 .language(track.getLanguage()).moods(track.getMoods()).genre(track.getGenre())
                 .description(track.getDescription())
                 .audioUrl(com.mka.util.MediaUrlUtils.toAbsoluteUrl("/api/admin/music/tracks/" + track.getId() + "/audio"))
-                .coverUrl(track.getCoverStorageKey() == null ? null
+                .coverUrl(track.getCoverStorageKey() == null || (!storage.draftCoverExists(track.getCoverStorageKey()) && !storage.publicCoverExists(track.getCoverStorageKey())) ? null
                         : com.mka.util.MediaUrlUtils.toAbsoluteUrl("/api/admin/music/tracks/" + track.getId() + "/cover"))
                 .durationSeconds(track.getDurationSeconds()).mimeType(track.getMimeType())
                 .fileSizeBytes(track.getFileSizeBytes()).status(track.getStatus())

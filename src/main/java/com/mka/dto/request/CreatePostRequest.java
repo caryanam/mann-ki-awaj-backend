@@ -16,7 +16,6 @@ import lombok.*;
 public class CreatePostRequest {
 
 
-    @NotBlank(message = "Post content cannot be empty")
     @Size(max = 2500, message = "Post content cannot exceed 2500 characters")
     private String content;
 
@@ -62,4 +61,6 @@ public class CreatePostRequest {
     private Boolean isMusicCommunity;
 
     private Long musicTrackId;
+
+    private Long pulseItemId;
 }

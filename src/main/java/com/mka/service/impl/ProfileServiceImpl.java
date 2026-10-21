@@ -18,6 +18,11 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.mka.dto.response.ProfileStatsResponse;
+import com.mka.repository.PostRepository;
+import com.mka.repository.CommentRepository;
+import com.mka.repository.PostLikeRepository;
+import com.mka.repository.SavedPostRepository;
 import com.mka.util.UsernameValidationUtil;
 
 @Service
@@ -28,6 +33,10 @@ public class ProfileServiceImpl implements ProfileService {
     private final UserRepository userRepository;
     private final ProfileMapper profileMapper;
     private final com.mka.client.openai.OpenAIClient openAIClient;
+    private final PostRepository postRepository;
+    private final CommentRepository commentRepository;
+    private final PostLikeRepository postLikeRepository;
+    private final SavedPostRepository savedPostRepository;
 
     private String validateAndFormatLanguage(String lang) {
         if (lang == null || lang.isBlank()) {
@@ -120,7 +129,7 @@ public class ProfileServiceImpl implements ProfileService {
                 .orElseGet(() -> profileRepository.save(
                         Profile.builder()
                                 .user(user)
-                                .username("user_" + user.getId())
+                                .username("anon_" + java.util.UUID.randomUUID().toString().substring(0, 8))
                                 .avatar("avatar_default")
                                 .preferredLanguage("EN")
                                 .build()
@@ -156,7 +165,7 @@ public class ProfileServiceImpl implements ProfileService {
                 .orElseGet(() -> profileRepository.save(
                         Profile.builder()
                                 .user(user)
-                                .username("user_" + user.getId())
+                                .username("anon_" + java.util.UUID.randomUUID().toString().substring(0, 8))
                                 .avatar("avatar_default")
                                 .preferredLanguage("EN")
                                 .build()
@@ -192,6 +201,14 @@ public class ProfileServiceImpl implements ProfileService {
             }
         }
 
+        if (request.getFullName() != null && !request.getFullName().isBlank()) {
+            String cleanFullName = request.getFullName().trim();
+            if (cleanFullName.length() >= 2 && cleanFullName.length() <= 100) {
+                user.setFullName(cleanFullName);
+                userRepository.save(user);
+            }
+        }
+
         if (request.getAvatar() != null && !request.getAvatar().isBlank()) {
             profile.setAvatar(request.getAvatar().trim());
         }
@@ -222,7 +239,7 @@ public class ProfileServiceImpl implements ProfileService {
                 .orElseGet(() -> profileRepository.save(
                         Profile.builder()
                                 .user(user)
-                                .username("user_" + user.getId())
+                                .username("anon_" + java.util.UUID.randomUUID().toString().substring(0, 8))
                                 .avatar("avatar_default")
                                 .preferredLanguage("EN")
                                 .build()
@@ -247,7 +264,7 @@ public class ProfileServiceImpl implements ProfileService {
                 .orElseGet(() -> profileRepository.save(
                         Profile.builder()
                                 .user(user)
-                                .username("user_" + user.getId())
+                                .username("anon_" + java.util.UUID.randomUUID().toString().substring(0, 8))
                                 .avatar("avatar_default")
                                 .preferredLanguage(validLang)
                                 .build()
@@ -326,5 +343,224 @@ public class ProfileServiceImpl implements ProfileService {
                 .available(true)
                 .message("Username available")
                 .build();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ProfileStatsResponse getMyProfileStats(Long userId) {
+        long postsCount = postRepository.countByUserIdAndStatus(userId, com.mka.enums.PostStatus.ACTIVE);
+        long commentsCount = commentRepository.countByUserIdAndStatus(userId, com.mka.enums.CommentStatus.ACTIVE);
+        long likesCount = postLikeRepository.countActiveLikedPostsByUserId(userId);
+        long bookmarksCount = savedPostRepository.countActiveSavedPostsByUserId(userId);
+
+        return ProfileStatsResponse.builder()
+                .postsCount(postsCount)
+                .commentsCount(commentsCount)
+                .likesCount(likesCount)
+                .bookmarksCount(bookmarksCount)
+                .build();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public java.util.List<com.mka.dto.response.TopTopicResponse> getMyTopTopics(Long userId) {
+        java.util.List<Object[]> rows = postRepository.findTopTopicsByUserId(userId);
+        java.util.List<com.mka.dto.response.TopTopicResponse> result = new java.util.ArrayList<>();
+        if (rows == null || rows.isEmpty()) {
+            return result;
+        }
+
+        for (Object[] row : rows) {
+            if (row == null || row.length < 2) continue;
+            String topicName = row[0] != null ? row[0].toString() : "GENERAL";
+            long count = ((Number) row[1]).longValue();
+
+            String label = formatTopicLabel(topicName);
+            String icon = getTopicIcon(topicName);
+            String slug = topicName.toLowerCase();
+
+            result.add(com.mka.dto.response.TopTopicResponse.builder()
+                    .name(topicName)
+                    .label(label)
+                    .icon(icon)
+                    .postCount(count)
+                    .slug(slug)
+                    .targetUrl("/topic/" + topicName)
+                    .build());
+
+            if (result.size() >= 3) break;
+        }
+        return result;
+    }
+
+    private String formatTopicLabel(String topic) {
+        if (topic == null || topic.isBlank()) return "General";
+        if (topic.equalsIgnoreCase("MENTAL_HEALTH")) return "Mental Health";
+        if (topic.equalsIgnoreCase("LIFE_WORK") || topic.equalsIgnoreCase("LIFE")) return "Life & Work";
+        if (topic.equalsIgnoreCase("GENERAL")) return "General";
+        if (topic.equalsIgnoreCase("MUSIC")) return "Music";
+        if (topic.equalsIgnoreCase("RELATIONSHIPS")) return "Relationships";
+        if (topic.equalsIgnoreCase("MOTIVATION")) return "Motivation";
+        if (topic.equalsIgnoreCase("ENTERTAINMENT")) return "Entertainment";
+        if (topic.equalsIgnoreCase("POLITICS")) return "Politics";
+        if (topic.equalsIgnoreCase("EXPRESSION")) return "Expression";
+
+        String[] parts = topic.toLowerCase().split("_");
+        StringBuilder sb = new StringBuilder();
+        for (String p : parts) {
+            if (!p.isEmpty()) {
+                if (sb.length() > 0) sb.append(" ");
+                sb.append(Character.toUpperCase(p.charAt(0))).append(p.substring(1));
+            }
+        }
+        return sb.toString();
+    }
+
+    private String getTopicIcon(String topic) {
+        if (topic == null) return "🌱";
+        String upper = topic.toUpperCase();
+        if (upper.contains("MENTAL") || upper.contains("HEALTH")) return "🌱";
+        if (upper.contains("MOTIVATION") || upper.contains("INSPIR")) return "🏆";
+        if (upper.contains("LIFE") || upper.contains("WORK") || upper.contains("CAREER")) return "🌞";
+        if (upper.contains("MUSIC")) return "🎵";
+        if (upper.contains("LOVE") || upper.contains("RELATION")) return "❤️";
+        if (upper.contains("ENTERTAIN")) return "🎬";
+        if (upper.contains("POLITIC")) return "🗳️";
+        if (upper.contains("EXPRESSION") || upper.contains("POET")) return "✍️";
+        return "🌱";
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public java.util.List<com.mka.dto.response.UserActivityResponse> getMyRecentActivity(Long userId) {
+        java.util.List<com.mka.dto.response.UserActivityResponse> activities = new java.util.ArrayList<>();
+
+        // 1. Recent posts
+        try {
+            java.util.List<com.mka.entity.Post> recentPosts = postRepository.findTop5ByUserIdAndStatusOrderByCreatedAtDesc(userId, com.mka.enums.PostStatus.ACTIVE);
+            if (recentPosts != null) {
+                for (com.mka.entity.Post p : recentPosts) {
+                    String snippet = p.getTitle() != null && !p.getTitle().isBlank() ? p.getTitle() : 
+                        (p.getOriginalContent() != null && p.getOriginalContent().length() > 60 ? p.getOriginalContent().substring(0, 57) + "..." : p.getOriginalContent());
+                    String topic = p.getTopic() != null ? p.getTopic() : "GENERAL";
+                    activities.add(com.mka.dto.response.UserActivityResponse.builder()
+                            .id("post-" + p.getId())
+                            .type("POST_CREATED")
+                            .actionTitle("Posted in " + formatTopicLabel(topic))
+                            .snippet(snippet != null ? snippet : "")
+                            .topic(topic)
+                            .postId(p.getId())
+                            .targetUrl("/topic/" + topic + "/discussion/" + p.getId())
+                            .timestamp(p.getCreatedAt())
+                            .iconType("post")
+                            .build());
+                }
+            }
+        } catch (Exception e) {
+            // safe fallback
+        }
+
+        // 2. Recent comments
+        try {
+            java.util.List<com.mka.entity.Comment> recentComments = commentRepository.findTop5ByUserIdAndStatusOrderByCreatedAtDesc(userId, com.mka.enums.CommentStatus.ACTIVE);
+            if (recentComments != null) {
+                for (com.mka.entity.Comment c : recentComments) {
+                    boolean isReply = c.getParentComment() != null;
+                    String snippet = c.getOriginalContent() != null && c.getOriginalContent().length() > 60 
+                            ? c.getOriginalContent().substring(0, 57) + "..." : c.getOriginalContent();
+                    Long postId = c.getPost() != null ? c.getPost().getId() : null;
+                    String topic = c.getPost() != null && c.getPost().getTopic() != null ? c.getPost().getTopic() : 
+                                   (c.getCustomTopic() != null ? c.getCustomTopic().getName() : "GENERAL");
+                    String topicDisplay = c.getCustomTopic() != null ? c.getCustomTopic().getLabel() : formatTopicLabel(topic);
+                    String actionTitle = isReply ? "Replied to a comment in " + topicDisplay : "Commented in " + topicDisplay;
+                    String targetUrl = postId != null ? "/topic/" + topic + "/discussion/" + postId : 
+                                       (c.getCustomTopic() != null ? "/topic/" + c.getCustomTopic().getId() : "/explore");
+
+                    activities.add(com.mka.dto.response.UserActivityResponse.builder()
+                            .id("comment-" + c.getId())
+                            .type(isReply ? "REPLY_CREATED" : "COMMENT_CREATED")
+                            .actionTitle(actionTitle)
+                            .snippet(snippet != null ? "\"" + snippet + "\"" : "")
+                            .topic(topicDisplay)
+                            .postId(postId)
+                            .targetUrl(targetUrl)
+                            .timestamp(c.getCreatedAt())
+                            .iconType("comment")
+                            .build());
+                }
+            }
+        } catch (Exception e) {
+            // safe fallback
+        }
+
+        // 3. Recent likes
+        try {
+            java.util.List<com.mka.entity.PostLike> recentLikes = postLikeRepository.findTop5ByUserIdOrderByCreatedAtDesc(userId);
+            if (recentLikes != null) {
+                for (com.mka.entity.PostLike pl : recentLikes) {
+                    if (pl.getPost() != null && pl.getPost().getStatus() == com.mka.enums.PostStatus.ACTIVE) {
+                        com.mka.entity.Post p = pl.getPost();
+                        String snippet = p.getTitle() != null && !p.getTitle().isBlank() ? p.getTitle() : 
+                            (p.getOriginalContent() != null && p.getOriginalContent().length() > 60 ? p.getOriginalContent().substring(0, 57) + "..." : p.getOriginalContent());
+                        String topic = p.getTopic() != null ? p.getTopic() : "GENERAL";
+                        java.time.Instant likeTs = pl.getCreatedAt() != null ? pl.getCreatedAt().atZone(java.time.ZoneId.systemDefault()).toInstant() : java.time.Instant.now();
+                        activities.add(com.mka.dto.response.UserActivityResponse.builder()
+                                .id("like-" + pl.getId())
+                                .type("POST_LIKED")
+                                .actionTitle("Liked a post")
+                                .snippet(snippet != null ? "\"" + snippet + "\"" : "")
+                                .topic(topic)
+                                .postId(p.getId())
+                                .targetUrl("/topic/" + topic + "/discussion/" + p.getId())
+                                .timestamp(likeTs)
+                                .iconType("like")
+                                .build());
+                    }
+                }
+            }
+        } catch (Exception e) {
+            // safe fallback
+        }
+
+        // 4. Recent saves
+        try {
+            org.springframework.data.domain.Page<com.mka.entity.SavedPost> savedPage = savedPostRepository.findActiveSavedPostsByUserId(userId, org.springframework.data.domain.PageRequest.of(0, 5));
+            if (savedPage != null && savedPage.hasContent()) {
+                for (com.mka.entity.SavedPost sp : savedPage.getContent()) {
+                    if (sp.getPost() != null && sp.getPost().getStatus() == com.mka.enums.PostStatus.ACTIVE) {
+                        com.mka.entity.Post p = sp.getPost();
+                        String snippet = p.getTitle() != null && !p.getTitle().isBlank() ? p.getTitle() : 
+                            (p.getOriginalContent() != null && p.getOriginalContent().length() > 60 ? p.getOriginalContent().substring(0, 57) + "..." : p.getOriginalContent());
+                        String topic = p.getTopic() != null ? p.getTopic() : "GENERAL";
+                        java.time.Instant saveTs = sp.getCreatedAt() != null ? sp.getCreatedAt().atZone(java.time.ZoneId.systemDefault()).toInstant() : java.time.Instant.now();
+                        activities.add(com.mka.dto.response.UserActivityResponse.builder()
+                                .id("save-" + sp.getId())
+                                .type("POST_SAVED")
+                                .actionTitle("Saved a post")
+                                .snippet(snippet != null ? "\"" + snippet + "\"" : "")
+                                .topic(topic)
+                                .postId(p.getId())
+                                .targetUrl("/topic/" + topic + "/discussion/" + p.getId())
+                                .timestamp(saveTs)
+                                .iconType("save")
+                                .build());
+                    }
+                }
+            }
+        } catch (Exception e) {
+            // safe fallback
+        }
+
+        activities.sort((a, b) -> {
+            if (a.getTimestamp() == null && b.getTimestamp() == null) return 0;
+            if (a.getTimestamp() == null) return 1;
+            if (b.getTimestamp() == null) return -1;
+            return b.getTimestamp().compareTo(a.getTimestamp());
+        });
+
+        if (activities.size() > 5) {
+            return activities.subList(0, 5);
+        }
+        return activities;
     }
 }

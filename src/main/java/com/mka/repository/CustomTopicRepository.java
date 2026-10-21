@@ -23,5 +23,11 @@ public interface CustomTopicRepository extends JpaRepository<CustomTopic, Long> 
 
     Page<CustomTopic> findByParentTopicAndNameContainingIgnoreCase(
             PostTopic parentTopic, String name, Pageable pageable);
+
+    @org.springframework.data.jpa.repository.Query("SELECT t FROM CustomTopic t WHERE LOWER(REPLACE(t.createdByUsername, '@', '')) = LOWER(:cleanUsername) ORDER BY t.createdAt DESC")
+    List<CustomTopic> findByCreatedByUsernameClean(@org.springframework.data.repository.query.Param("cleanUsername") String cleanUsername);
+
+    @org.springframework.data.jpa.repository.Query("SELECT t FROM CustomTopic t WHERE LOWER(REPLACE(t.createdByUsername, '@', '')) = LOWER(:cleanUsername) ORDER BY t.createdAt DESC")
+    Page<CustomTopic> findByCreatedByUsernameClean(@org.springframework.data.repository.query.Param("cleanUsername") String cleanUsername, Pageable pageable);
 }
 

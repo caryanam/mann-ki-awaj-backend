@@ -148,8 +148,8 @@ public class NotificationServiceImpl implements NotificationService {
             if (p != null && p.getUsername() != null && !p.getUsername().isBlank()) {
                 String u = p.getUsername().trim();
                 senderUsername = u.startsWith("@") ? u : "@" + u;
-            } else if (notification.getSender().getEmail() != null) {
-                senderUsername = "@" + notification.getSender().getEmail().split("@")[0];
+            } else if (notification.getSender().getId() != null) {
+                senderUsername = "@anonymous";
             }
         }
 

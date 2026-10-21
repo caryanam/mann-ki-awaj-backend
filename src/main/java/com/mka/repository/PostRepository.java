@@ -28,6 +28,15 @@ public interface PostRepository extends JpaRepository<Post, Long> {
     @org.springframework.data.jpa.repository.Query("SELECT p FROM Post p WHERE p.status = :status AND (p.isMusicCommunity = true OR (p.audioUrl IS NOT NULL AND TRIM(p.audioUrl) != '') OR p.musicTrackId IS NOT NULL OR p.type = com.mka.enums.PostType.VOICE_NOTE)")
     Page<Post> findMusicCommunityPosts(@org.springframework.data.repository.query.Param("status") PostStatus status, Pageable pageable);
 
+    Page<Post> findByPulseItemIdAndStatus(Long pulseItemId, PostStatus status, Pageable pageable);
+
+    long countByPulseItemIdAndStatus(Long pulseItemId, PostStatus status);
+
+    long countByPulseItemId(Long pulseItemId);
+
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.data.jpa.repository.Query("UPDATE Post p SET p.pulseItem = null WHERE p.pulseItem.id = :pulseItemId")
+    int detachPulseItemFromPosts(@org.springframework.data.repository.query.Param("pulseItemId") Long pulseItemId);
 
     Page<Post> findByUserIdAndStatus(Long userId, PostStatus status, Pageable pageable);
 
@@ -36,6 +45,8 @@ public interface PostRepository extends JpaRepository<Post, Long> {
     Page<Post> findByUserId(Long userId, Pageable pageable);
 
     long countByUserId(Long userId);
+
+    long countByUserIdAndStatus(Long userId, PostStatus status);
 
     long countByUserIdAndStatusNot(Long userId, PostStatus status);
 
@@ -62,4 +73,9 @@ public interface PostRepository extends JpaRepository<Post, Long> {
     @org.springframework.data.jpa.repository.Modifying
     @org.springframework.data.jpa.repository.Query("UPDATE Post p SET p.commentCount = CASE WHEN COALESCE(p.commentCount, 0) > 0 THEN p.commentCount - 1 ELSE 0 END WHERE p.id = :postId")
     void decrementCommentCount(@org.springframework.data.repository.query.Param("postId") Long postId);
+
+    @org.springframework.data.jpa.repository.Query("SELECT p.topic, COUNT(p) FROM Post p WHERE p.user.id = :userId AND p.status = com.mka.enums.PostStatus.ACTIVE GROUP BY p.topic ORDER BY COUNT(p) DESC, p.topic ASC")
+    java.util.List<Object[]> findTopTopicsByUserId(@org.springframework.data.repository.query.Param("userId") Long userId);
+
+    java.util.List<Post> findTop5ByUserIdAndStatusOrderByCreatedAtDesc(Long userId, PostStatus status);
 }

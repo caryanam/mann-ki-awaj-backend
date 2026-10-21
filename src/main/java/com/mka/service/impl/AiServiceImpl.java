@@ -162,7 +162,7 @@ public class AiServiceImpl implements AiService {
                 String email = "anonymous@mka.com";
                 if (user != null) {
                     email = user.getEmail();
-                    handle = email.split("@")[0];
+                    handle = "anonymous";
                 }
 
                 BlockedContent blocked = BlockedContent.builder()

@@ -21,6 +21,9 @@ public class UpdateProfileRequest {
     @Size(max = 200, message = "Bio cannot exceed 200 characters")
     private String bio;
 
+    @Size(min = 2, max = 100, message = "Display name must be between 2 and 100 characters")
+    private String fullName;
+
     private String avatar;
 
     @Size(max = 10, message = "Language code cannot exceed 10 characters")
