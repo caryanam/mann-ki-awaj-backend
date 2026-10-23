@@ -41,6 +41,7 @@ public class TopicController {
     private final ProfileRepository profileRepository;
     private final PostRepository postRepository;
 
+    @org.springframework.cache.annotation.Cacheable("topicStats")
     @GetMapping("/stats")
     public ResponseEntity<Map<String, Object>> getTopicStats(
             @AuthenticationPrincipal Object principalObj) {
@@ -150,9 +151,13 @@ public class TopicController {
         String username = profile != null && profile.getUsername() != null ? profile.getUsername() : user.getUsername();
         String cleanUsername = username != null ? username.replace("@", "").trim() : "";
 
-        Pageable pageable = PageRequest.of(Math.max(0, page), Math.max(1, size));
+        int safePage = Math.max(0, page);
+        int safeSize = Math.min(Math.max(1, size), 100);
+        Pageable pageable = PageRequest.of(safePage, safeSize);
         Page<CustomTopic> topicPage = customTopicRepository.findByCreatedByUsernameClean(cleanUsername, pageable);
         List<CustomTopic> topics = topicPage.getContent();
+
+        Map<String, Long> postCountsMap = getActivePostCountsMap();
 
         Map<String, Object> response = new HashMap<>();
         response.put("success", true);
@@ -167,8 +172,9 @@ public class TopicController {
             item.put("createdAt", topic.getCreatedAt());
             item.put("description", topic.getDescription());
             item.put("imageUrl", topic.getImageUrl());
-            item.put("postCount", postRepository.countByTopicIgnoreCaseAndStatus(topic.getName(), PostStatus.ACTIVE));
-            item.put("commentCount", commentRepository.countByCustomTopicIdAndStatus(topic.getId(), CommentStatus.ACTIVE));
+            long postCount = postCountsMap.getOrDefault(topic.getName() != null ? topic.getName().trim().toUpperCase() : "", 0L);
+            item.put("postCount", postCount);
+            item.put("commentCount", 0L);
             return item;
         }).toList());
         response.put("totalElements", topicPage.getTotalElements());
@@ -188,7 +194,7 @@ public class TopicController {
         long totalElements;
         int totalPages;
         int currentPage = page != null ? Math.max(0, page) : 0;
-        int pageSize = size != null ? Math.max(1, size) : 20;
+        int pageSize = size != null ? Math.min(Math.max(1, size), 100) : 20;
 
         if (page != null || size != null) {
             Pageable pageable = PageRequest.of(currentPage, pageSize, Sort.by("label").ascending());
@@ -206,6 +212,8 @@ public class TopicController {
             totalPages = 1;
         }
 
+        Map<String, Long> postCountsMap = getActivePostCountsMap();
+
         Map<String, Object> response = new HashMap<>();
         response.put("success", true);
         response.put("data", topics.stream().map(topic -> {
@@ -219,8 +227,9 @@ public class TopicController {
             item.put("createdAt", topic.getCreatedAt());
             item.put("description", topic.getDescription());
             item.put("imageUrl", topic.getImageUrl());
-            item.put("postCount", postRepository.countByTopicIgnoreCaseAndStatus(topic.getName(), PostStatus.ACTIVE));
-            item.put("commentCount", commentRepository.countByCustomTopicIdAndStatus(topic.getId(), CommentStatus.ACTIVE));
+            long postCount = postCountsMap.getOrDefault(topic.getName() != null ? topic.getName().trim().toUpperCase() : "", 0L);
+            item.put("postCount", postCount);
+            item.put("commentCount", 0L);
             return item;
         }).toList());
         response.put("totalElements", totalElements);
@@ -230,6 +239,7 @@ public class TopicController {
         return ResponseEntity.ok(response);
     }
 
+    @org.springframework.cache.annotation.Cacheable("parentTopics")
     @GetMapping("/parents")
     public ResponseEntity<Map<String, Object>> getParentTopics() {
         Map<String, Object> response = new HashMap<>();
@@ -246,6 +256,7 @@ public class TopicController {
         return ResponseEntity.ok(response);
     }
 
+    @org.springframework.cache.annotation.CacheEvict(value = "topicStats", allEntries = true)
     @PostMapping
     public ResponseEntity<Map<String, Object>> createTopic(@RequestBody TopicRequest request) {
         if (request == null || request.getName() == null || request.getName().trim().isEmpty()) {
@@ -282,6 +293,21 @@ public class TopicController {
         response.put("success", true);
         response.put("data", saved);
         return ResponseEntity.ok(response);
+    }
+
+    private Map<String, Long> getActivePostCountsMap() {
+        List<Object[]> postCounts = postRepository.countActivePostsGroupedByTopic();
+        Map<String, Long> map = new HashMap<>();
+        if (postCounts != null) {
+            for (Object[] row : postCounts) {
+                if (row != null && row.length >= 2 && row[0] != null) {
+                    String topic = String.valueOf(row[0]).trim().toUpperCase();
+                    Long count = ((Number) row[1]).longValue();
+                    map.put(topic, count);
+                }
+            }
+        }
+        return map;
     }
 
     private String normalizeImageUrl(String url) {

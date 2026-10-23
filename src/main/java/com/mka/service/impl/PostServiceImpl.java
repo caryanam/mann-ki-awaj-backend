@@ -478,7 +478,7 @@ public class PostServiceImpl implements PostService {
                 .orElseThrow(() -> new ResourceNotFoundException("Pulse item not found with id: " + pulseItemId));
 
         Page<Post> posts = postRepository.findByPulseItemIdAndStatus(pulseItemId, PostStatus.ACTIVE, pageable);
-        return posts.map(p -> mapPostToResponse(p, user, userLang));
+        return mapPostPageInBatch(posts, user, userLang);
     }
 
     @Override
@@ -490,7 +490,7 @@ public class PostServiceImpl implements PostService {
         String userLang = profile != null && profile.getPreferredLanguage() != null ? profile.getPreferredLanguage() : "EN";
 
         Page<Post> posts = postRepository.findByUserIdAndStatus(user.getId(), PostStatus.ACTIVE, pageable);
-        return posts.map(p -> mapPostToResponse(p, user, userLang));
+        return mapPostPageInBatch(posts, user, userLang);
     }
 
     @Override
@@ -502,7 +502,71 @@ public class PostServiceImpl implements PostService {
         String userLang = profile != null && profile.getPreferredLanguage() != null ? profile.getPreferredLanguage() : "EN";
 
         Page<Post> likedPosts = postLikeRepository.findLikedPostsByUserId(user.getId(), pageable);
-        return likedPosts.map(p -> mapPostToResponse(p, user, userLang));
+        return mapPostPageInBatch(likedPosts, user, userLang);
+    }
+
+    private Page<PostResponse> mapPostPageInBatch(Page<Post> posts, User user, String userLang) {
+        if (posts == null || posts.isEmpty()) {
+            return posts != null ? posts.map(p -> null) : Page.empty();
+        }
+
+        List<Long> postIds = posts.getContent().stream().map(Post::getId).toList();
+        List<Long> authorUserIds = posts.getContent().stream()
+                .filter(p -> p.getUser() != null && p.getUser().getId() != null)
+                .map(p -> p.getUser().getId())
+                .distinct()
+                .toList();
+
+        Map<Long, Profile> profileByUserIdMap = authorUserIds.isEmpty()
+                ? Collections.emptyMap()
+                : profileRepository.findByUserIdIn(authorUserIds).stream()
+                .filter(p -> p.getUser() != null && p.getUser().getId() != null)
+                .collect(Collectors.toMap(p -> p.getUser().getId(), p -> p, (p1, p2) -> p1));
+
+        List<PostReactionRepository.PostReactionCountProjection> reactionCountProjections =
+                postReactionRepository.findReactionCountsByPostIdIn(postIds);
+        Map<Long, Map<ReactionType, Long>> reactionCountsByPostIdMap = new HashMap<>();
+        for (PostReactionRepository.PostReactionCountProjection proj : reactionCountProjections) {
+            if (proj.getPostId() != null && proj.getReactionType() != null && proj.getCount() != null && proj.getCount() > 0) {
+                reactionCountsByPostIdMap
+                        .computeIfAbsent(proj.getPostId(), k -> new EnumMap<>(ReactionType.class))
+                        .put(proj.getReactionType(), proj.getCount());
+            }
+        }
+
+        Map<Long, ReactionType> userReactionByPostIdMap = Collections.emptyMap();
+        Set<Long> likedPostIdsSet = Collections.emptySet();
+        Set<Long> savedPostIdsSet = Collections.emptySet();
+
+        if (user != null) {
+            List<com.mka.entity.PostReaction> userReactions = postReactionRepository.findByUserIdAndPostIdIn(user.getId(), postIds);
+            userReactionByPostIdMap = userReactions.stream()
+                    .filter(r -> r.getPost() != null && r.getPost().getId() != null && r.getReactionType() != null)
+                    .collect(Collectors.toMap(r -> r.getPost().getId(), com.mka.entity.PostReaction::getReactionType, (r1, r2) -> r1));
+
+            List<Long> likedPostIds = postLikeRepository.findLikedPostIdsByUserIdAndPostIdIn(user.getId(), postIds);
+            likedPostIdsSet = new HashSet<>(likedPostIds);
+
+            List<Long> savedPostIds = savedPostRepository.findSavedPostIdsByUserIdAndPostIdIn(user.getId(), postIds);
+            savedPostIdsSet = new HashSet<>(savedPostIds);
+        }
+
+        final Map<Long, Profile> finalProfiles = profileByUserIdMap;
+        final Map<Long, Map<ReactionType, Long>> finalReactionCounts = reactionCountsByPostIdMap;
+        final Map<Long, ReactionType> finalUserReactions = userReactionByPostIdMap;
+        final Set<Long> finalLikedPosts = likedPostIdsSet;
+        final Set<Long> finalSavedPosts = savedPostIdsSet;
+
+        return posts.map(p -> mapPostToResponseBatch(
+                p,
+                user,
+                userLang,
+                finalProfiles.get(p.getUser() != null ? p.getUser().getId() : null),
+                finalReactionCounts.getOrDefault(p.getId(), Collections.emptyMap()),
+                finalUserReactions.get(p.getId()),
+                finalLikedPosts.contains(p.getId()),
+                finalSavedPosts.contains(p.getId())
+        ));
     }
 
     private String resolveAudioUrl(Post post) {

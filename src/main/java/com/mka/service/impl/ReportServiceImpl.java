@@ -99,6 +99,7 @@ public class ReportServiceImpl implements ReportService {
         return mapToResponse(savedReport);
     }
 
+    @org.springframework.cache.annotation.Cacheable("reportReasons")
     @Override
     public List<ReportReason> getReportReasons() {
         return Arrays.asList(ReportReason.values());
