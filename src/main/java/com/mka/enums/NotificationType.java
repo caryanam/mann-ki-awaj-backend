@@ -7,5 +7,7 @@ public enum NotificationType {
     CHAT_MESSAGE,
     WARNING,
     ACCOUNT_BLOCKED,
-    SYSTEM
+    SYSTEM,
+    MUSIC_UPLOAD_APPROVED,
+    MUSIC_UPLOAD_REJECTED
 }

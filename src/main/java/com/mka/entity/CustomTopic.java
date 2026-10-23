@@ -33,6 +33,12 @@ public class CustomTopic extends BaseEntity {
     @Builder.Default
     private com.mka.enums.PostTopic parentTopic = com.mka.enums.PostTopic.GENERAL;
 
+    @Column(name = "description", length = 300)
+    private String description;
+
+    @Column(name = "image_url", length = 500)
+    private String imageUrl;
+
     @Column(name = "post_count")
     @Builder.Default
     private Long postCount = 0L;

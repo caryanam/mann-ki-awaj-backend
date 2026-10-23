@@ -27,6 +27,15 @@ public interface CommentRepository extends JpaRepository<Comment, Long> {
 
     long countByCustomTopicIdAndStatus(Long customTopicId, CommentStatus status);
 
+    @org.springframework.data.jpa.repository.Query("SELECT c.customTopic.id, COUNT(c) FROM Comment c WHERE c.customTopic IS NOT NULL AND c.status = com.mka.enums.CommentStatus.ACTIVE GROUP BY c.customTopic.id")
+    List<Object[]> countActiveCommentsGroupedByCustomTopic();
+
+    @org.springframework.data.jpa.repository.Query("SELECT c.customTopic.id, COUNT(c) FROM Comment c WHERE c.customTopic IS NOT NULL AND c.status = com.mka.enums.CommentStatus.ACTIVE AND c.createdAt >= :since GROUP BY c.customTopic.id")
+    List<Object[]> countRecentActiveCommentsGroupedByCustomTopic(@org.springframework.data.repository.query.Param("since") java.time.Instant since);
+
+    @org.springframework.data.jpa.repository.Query("SELECT DISTINCT c.customTopic.id FROM Comment c WHERE c.user.id = :userId AND c.customTopic IS NOT NULL AND c.status = com.mka.enums.CommentStatus.ACTIVE")
+    List<Long> findDistinctCustomTopicIdsByUserId(@org.springframework.data.repository.query.Param("userId") Long userId);
+
     Page<Comment> findByPostIdAndParentCommentIsNullAndStatus(Long postId, CommentStatus status, Pageable pageable);
 
     Page<Comment> findByCustomTopicIdAndParentCommentIsNullAndStatus(Long customTopicId, CommentStatus status, Pageable pageable);

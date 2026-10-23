@@ -3,12 +3,21 @@ package com.mka.controller;
 import com.mka.entity.CustomTopic;
 import com.mka.repository.CustomTopicRepository;
 import com.mka.repository.CommentRepository;
+import com.mka.repository.PostRepository;
 import com.mka.enums.CommentStatus;
+import com.mka.enums.PostStatus;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +39,91 @@ public class TopicController {
     private final CommentRepository commentRepository;
     private final UserRepository userRepository;
     private final ProfileRepository profileRepository;
+    private final PostRepository postRepository;
+
+    @GetMapping("/stats")
+    public ResponseEntity<Map<String, Object>> getTopicStats(
+            @AuthenticationPrincipal Object principalObj) {
+        Instant sevenDaysAgo = Instant.now().minus(7, ChronoUnit.DAYS);
+
+        // 1. Post counts per topic across DB
+        List<Object[]> postCounts = postRepository.countActivePostsGroupedByTopic();
+        Map<String, Long> discussionCounts = new HashMap<>();
+        if (postCounts != null) {
+            for (Object[] row : postCounts) {
+                if (row != null && row.length >= 2 && row[0] != null) {
+                    String topic = String.valueOf(row[0]).trim().toUpperCase();
+                    Long count = ((Number) row[1]).longValue();
+                    discussionCounts.put(topic, count);
+                }
+            }
+        }
+
+        // 2. Custom topic names (defaulting to 0 if no posts)
+        List<CustomTopic> allCustomTopics = customTopicRepository.findAll();
+        Map<Long, CustomTopic> customTopicMap = new HashMap<>();
+        if (allCustomTopics != null) {
+            for (CustomTopic ct : allCustomTopics) {
+                customTopicMap.put(ct.getId(), ct);
+                String cName = ct.getName() != null ? ct.getName().trim().toUpperCase() : null;
+                if (cName != null && !discussionCounts.containsKey(cName)) {
+                    discussionCounts.put(cName, 0L);
+                }
+            }
+        }
+
+        // 3. Recent activity scores (last 7 days) from real posts
+        Map<String, Long> activityScores = new HashMap<>();
+        List<Object[]> recentPosts = postRepository.countRecentActivePostsGroupedByTopic(sevenDaysAgo);
+        if (recentPosts != null) {
+            for (Object[] row : recentPosts) {
+                if (row != null && row.length >= 4 && row[0] != null) {
+                    String topic = String.valueOf(row[0]).trim().toUpperCase();
+                    long count = ((Number) row[1]).longValue();
+                    long likes = ((Number) row[2]).longValue();
+                    long comments = ((Number) row[3]).longValue();
+                    long score = (count * 3L) + (comments * 2L) + likes;
+                    activityScores.put(topic, score);
+                }
+            }
+        }
+
+        // 4. Logged in user participated topics (for suggested logic)
+        List<String> userParticipatedTopics = new ArrayList<>();
+        String email = PrincipalUtils.resolveUsername(principalObj);
+        if (email != null) {
+            User user = userRepository.findByEmail(email).orElse(null);
+            if (user != null) {
+                List<String> userPostTopics = postRepository.findDistinctTopicsByUserId(user.getId());
+                if (userPostTopics != null) {
+                    for (String ut : userPostTopics) {
+                        if (ut != null && !ut.isBlank()) {
+                            userParticipatedTopics.add(ut.trim().toUpperCase());
+                        }
+                    }
+                }
+                List<Long> userCtIds = commentRepository.findDistinctCustomTopicIdsByUserId(user.getId());
+                if (userCtIds != null) {
+                    for (Long ctId : userCtIds) {
+                        CustomTopic ct = customTopicMap.get(ctId);
+                        if (ct != null && ct.getName() != null) {
+                            userParticipatedTopics.add(ct.getName().trim().toUpperCase());
+                        }
+                    }
+                }
+            }
+        }
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("counts", discussionCounts);
+        data.put("scores", activityScores);
+        data.put("userParticipatedTopics", userParticipatedTopics);
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("success", true);
+        response.put("data", data);
+        return ResponseEntity.ok(response);
+    }
 
     @GetMapping("/me")
     public ResponseEntity<Map<String, Object>> getMyTopics(
@@ -56,7 +150,9 @@ public class TopicController {
         String username = profile != null && profile.getUsername() != null ? profile.getUsername() : user.getUsername();
         String cleanUsername = username != null ? username.replace("@", "").trim() : "";
 
-        List<CustomTopic> topics = customTopicRepository.findByCreatedByUsernameClean(cleanUsername);
+        Pageable pageable = PageRequest.of(Math.max(0, page), Math.max(1, size));
+        Page<CustomTopic> topicPage = customTopicRepository.findByCreatedByUsernameClean(cleanUsername, pageable);
+        List<CustomTopic> topics = topicPage.getContent();
 
         Map<String, Object> response = new HashMap<>();
         response.put("success", true);
@@ -69,18 +165,47 @@ public class TopicController {
             item.put("createdByUsername", topic.getCreatedByUsername());
             item.put("parentTopic", topic.getParentTopic());
             item.put("createdAt", topic.getCreatedAt());
+            item.put("description", topic.getDescription());
+            item.put("imageUrl", topic.getImageUrl());
+            item.put("postCount", postRepository.countByTopicIgnoreCaseAndStatus(topic.getName(), PostStatus.ACTIVE));
             item.put("commentCount", commentRepository.countByCustomTopicIdAndStatus(topic.getId(), CommentStatus.ACTIVE));
             return item;
         }).toList());
+        response.put("totalElements", topicPage.getTotalElements());
+        response.put("totalPages", topicPage.getTotalPages());
+        response.put("currentPage", topicPage.getNumber());
+        response.put("pageSize", topicPage.getSize());
         return ResponseEntity.ok(response);
     }
 
     @GetMapping
     public ResponseEntity<Map<String, Object>> getAllTopics(
-            @RequestParam(required = false) PostTopic parentTopic) {
-        List<CustomTopic> topics = parentTopic == null
-                ? customTopicRepository.findAll()
-                : customTopicRepository.findByParentTopicOrderByLabelAsc(parentTopic);
+            @RequestParam(required = false) PostTopic parentTopic,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size) {
+
+        List<CustomTopic> topics;
+        long totalElements;
+        int totalPages;
+        int currentPage = page != null ? Math.max(0, page) : 0;
+        int pageSize = size != null ? Math.max(1, size) : 20;
+
+        if (page != null || size != null) {
+            Pageable pageable = PageRequest.of(currentPage, pageSize, Sort.by("label").ascending());
+            Page<CustomTopic> topicPage = parentTopic == null
+                    ? customTopicRepository.findAll(pageable)
+                    : customTopicRepository.findByParentTopic(parentTopic, pageable);
+            topics = topicPage.getContent();
+            totalElements = topicPage.getTotalElements();
+            totalPages = topicPage.getTotalPages();
+        } else {
+            topics = parentTopic == null
+                    ? customTopicRepository.findAll()
+                    : customTopicRepository.findByParentTopicOrderByLabelAsc(parentTopic);
+            totalElements = topics.size();
+            totalPages = 1;
+        }
+
         Map<String, Object> response = new HashMap<>();
         response.put("success", true);
         response.put("data", topics.stream().map(topic -> {
@@ -92,9 +217,16 @@ public class TopicController {
             item.put("createdByUsername", topic.getCreatedByUsername());
             item.put("parentTopic", topic.getParentTopic());
             item.put("createdAt", topic.getCreatedAt());
+            item.put("description", topic.getDescription());
+            item.put("imageUrl", topic.getImageUrl());
+            item.put("postCount", postRepository.countByTopicIgnoreCaseAndStatus(topic.getName(), PostStatus.ACTIVE));
             item.put("commentCount", commentRepository.countByCustomTopicIdAndStatus(topic.getId(), CommentStatus.ACTIVE));
             return item;
         }).toList());
+        response.put("totalElements", totalElements);
+        response.put("totalPages", totalPages);
+        response.put("currentPage", currentPage);
+        response.put("pageSize", pageSize);
         return ResponseEntity.ok(response);
     }
 
@@ -136,8 +268,10 @@ public class TopicController {
 
         CustomTopic topic = CustomTopic.builder()
                 .name(cleanName)
-                .label(cleanName.replace("_", " "))
+                .label(request.getLabel() != null && !request.getLabel().trim().isEmpty() ? request.getLabel().trim() : cleanName.replace("_", " "))
                 .icon(icon)
+                .description(request.getDescription())
+                .imageUrl(normalizeImageUrl(request.getImageUrl()))
                 .createdByUsername(request.getCreatedByUsername() != null ? request.getCreatedByUsername() : "@anonymous")
                 .parentTopic(request.getParentTopic() != null ? request.getParentTopic() : PostTopic.GENERAL)
                 .build();
@@ -150,11 +284,24 @@ public class TopicController {
         return ResponseEntity.ok(response);
     }
 
+    private String normalizeImageUrl(String url) {
+        if (url == null || url.isBlank()) return null;
+        String trimmed = url.trim();
+        int uploadsIdx = trimmed.indexOf("/uploads/");
+        if (uploadsIdx != -1) {
+            return trimmed.substring(uploadsIdx);
+        }
+        return trimmed;
+    }
+
     @Data
     public static class TopicRequest {
         private String name;
+        private String label;
         private String icon;
         private String createdByUsername;
         private PostTopic parentTopic;
+        private String description;
+        private String imageUrl;
     }
 }

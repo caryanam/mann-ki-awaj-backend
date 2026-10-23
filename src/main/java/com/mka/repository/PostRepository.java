@@ -52,6 +52,8 @@ public interface PostRepository extends JpaRepository<Post, Long> {
 
     long countByStatus(PostStatus status);
 
+    long countByTopicIgnoreCaseAndStatus(String topic, PostStatus status);
+
     long countByCreatedAtAfter(java.time.Instant dateTime);
 
     @org.springframework.data.jpa.repository.Modifying
@@ -76,6 +78,15 @@ public interface PostRepository extends JpaRepository<Post, Long> {
 
     @org.springframework.data.jpa.repository.Query("SELECT p.topic, COUNT(p) FROM Post p WHERE p.user.id = :userId AND p.status = com.mka.enums.PostStatus.ACTIVE GROUP BY p.topic ORDER BY COUNT(p) DESC, p.topic ASC")
     java.util.List<Object[]> findTopTopicsByUserId(@org.springframework.data.repository.query.Param("userId") Long userId);
+
+    @org.springframework.data.jpa.repository.Query("SELECT UPPER(TRIM(p.topic)), COUNT(p) FROM Post p WHERE p.status = com.mka.enums.PostStatus.ACTIVE GROUP BY UPPER(TRIM(p.topic))")
+    java.util.List<Object[]> countActivePostsGroupedByTopic();
+
+    @org.springframework.data.jpa.repository.Query("SELECT UPPER(TRIM(p.topic)), COUNT(p), COALESCE(SUM(p.likeCount), 0), COALESCE(SUM(p.commentCount), 0) FROM Post p WHERE p.status = com.mka.enums.PostStatus.ACTIVE AND p.createdAt >= :since GROUP BY UPPER(TRIM(p.topic))")
+    java.util.List<Object[]> countRecentActivePostsGroupedByTopic(@org.springframework.data.repository.query.Param("since") java.time.Instant since);
+
+    @org.springframework.data.jpa.repository.Query("SELECT DISTINCT UPPER(TRIM(p.topic)) FROM Post p WHERE p.user.id = :userId AND p.status = com.mka.enums.PostStatus.ACTIVE")
+    java.util.List<String> findDistinctTopicsByUserId(@org.springframework.data.repository.query.Param("userId") Long userId);
 
     java.util.List<Post> findTop5ByUserIdAndStatusOrderByCreatedAtDesc(Long userId, PostStatus status);
 }
