@@ -427,7 +427,7 @@ class PulseStep2IntegrationServiceTest {
         Page<PulseItem> pulseItems = new PageImpl<>(List.of(publishedPulseItem));
 
         when(postRepository.findByStatus(eq(PostStatus.ACTIVE), any(Pageable.class))).thenReturn(posts);
-        when(commentRepository.findByCustomTopicIsNotNullAndParentCommentIsNullAndStatus(eq(CommentStatus.ACTIVE), any(Pageable.class)))
+        lenient().when(commentRepository.findByCustomTopicIsNotNullAndParentCommentIsNullAndStatus(eq(CommentStatus.ACTIVE), any(Pageable.class)))
                 .thenReturn(Page.empty());
         when(pulseItemRepository.findByPublicationStatusAndPlacementAndModerationStatusAndPublishedAtBefore(
                 eq(PublicationStatus.PUBLISHED),

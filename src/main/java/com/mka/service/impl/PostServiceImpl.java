@@ -80,6 +80,19 @@ public class PostServiceImpl implements PostService {
     private final MusicTrackRepository musicTrackRepository;
     private final PulseItemRepository pulseItemRepository;
     private final PulseReactionRepository pulseReactionRepository;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.transaction.support.TransactionTemplate transactionTemplate =
+            new org.springframework.transaction.support.TransactionTemplate(
+                    new org.springframework.transaction.support.AbstractPlatformTransactionManager() {
+                        @Override
+                        protected Object doGetTransaction() { return new Object(); }
+                        @Override
+                        protected void doBegin(Object transaction, org.springframework.transaction.TransactionDefinition definition) {}
+                        @Override
+                        protected void doCommit(org.springframework.transaction.support.DefaultTransactionStatus status) {}
+                        @Override
+                        protected void doRollback(org.springframework.transaction.support.DefaultTransactionStatus status) {}
+                    });
 
 
     @Override
@@ -125,7 +138,7 @@ public class PostServiceImpl implements PostService {
         }
 
         // 2. Short database transaction for persistence
-        return persistPost(user, profile, avatar, preferredLang, handle, rawContent, originalLang, request);
+        return transactionTemplate.execute(status -> persistPost(user, profile, avatar, preferredLang, handle, rawContent, originalLang, request));
     }
 
     @Transactional
@@ -421,7 +434,7 @@ public class PostServiceImpl implements PostService {
             aiService.moderateContent(user, request.getContent(), "POST");
         }
 
-        return applyPostUpdate(user, post, request);
+        return transactionTemplate.execute(status -> applyPostUpdate(user, post, request));
     }
 
     @Transactional

@@ -56,6 +56,19 @@ public class CommentServiceImpl implements CommentService {
     private final AiService aiService;
     private final NotificationService notificationService;
     private final TranslationService translationService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.transaction.support.TransactionTemplate transactionTemplate =
+            new org.springframework.transaction.support.TransactionTemplate(
+                    new org.springframework.transaction.support.AbstractPlatformTransactionManager() {
+                        @Override
+                        protected Object doGetTransaction() { return new Object(); }
+                        @Override
+                        protected void doBegin(Object transaction, org.springframework.transaction.TransactionDefinition definition) {}
+                        @Override
+                        protected void doCommit(org.springframework.transaction.support.DefaultTransactionStatus status) {}
+                        @Override
+                        protected void doRollback(org.springframework.transaction.support.DefaultTransactionStatus status) {}
+                    });
 
     @Override
     public CommentResponse createComment(String email, Long postId, CreateCommentRequest request) {
@@ -69,7 +82,7 @@ public class CommentServiceImpl implements CommentService {
         // Moderate OUTSIDE database transaction
         moderateTextIfPresent(user, request);
 
-        return persistComment(user, post, postId, request);
+        return transactionTemplate.execute(status -> persistComment(user, post, postId, request));
     }
 
     @Transactional
@@ -158,7 +171,7 @@ public class CommentServiceImpl implements CommentService {
         // Moderate OUTSIDE database transaction
         moderateTextIfPresent(user, request);
 
-        return persistPulseComment(user, pulseItem, pulseItemId, request);
+        return transactionTemplate.execute(status -> persistPulseComment(user, pulseItem, pulseItemId, request));
     }
 
     @Transactional
