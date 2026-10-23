@@ -26,6 +26,22 @@ public class MobileVerificationServiceImpl implements MobileVerificationService 
     private final SmsService smsService;
     private final SecureRandom secureRandom = new SecureRandom();
 
+    private final com.github.benmanes.caffeine.cache.Cache<String, java.util.concurrent.atomic.AtomicInteger> mobileOtpAttempts =
+            com.github.benmanes.caffeine.cache.Caffeine.newBuilder()
+                    .maximumSize(50_000)
+                    .expireAfterWrite(15, java.util.concurrent.TimeUnit.MINUTES)
+                    .build();
+
+    private void recordFailedMobileOtpAttempt(String mobile) {
+        int attempts = mobileOtpAttempts.get(mobile, k -> new java.util.concurrent.atomic.AtomicInteger(0)).incrementAndGet();
+        if (attempts >= 5) {
+            userRepository.findByMobileNumber(mobile).ifPresent(mobileVerificationRepository::deleteByUser);
+            mobileOtpAttempts.invalidate(mobile);
+            throw new ValidationException("Too many failed attempts. This OTP has been invalidated. Please request a new one.");
+        }
+        throw new ValidationException("Invalid mobile OTP code. " + (5 - attempts) + " attempt(s) remaining.");
+    }
+
     @Override
     @Transactional
     public void sendOtp(User user) {
@@ -54,11 +70,20 @@ public class MobileVerificationServiceImpl implements MobileVerificationService 
     @Override
     @Transactional
     public void verifyOtp(VerifyMobileRequest request) {
-        User user = userRepository.findByMobileNumber(request.getMobileNumber().trim())
-                .orElseThrow(() -> new ResourceNotFoundException("User not found with mobile: " + request.getMobileNumber()));
+        String mobile = request.getMobileNumber().trim();
+        String otp = request.getOtp().trim();
 
-        MobileVerification verification = mobileVerificationRepository.findByUserAndOtpAndUsedFalse(user, request.getOtp().trim())
-                .orElseThrow(() -> new ValidationException("Invalid or expired mobile OTP"));
+        User user = userRepository.findByMobileNumber(mobile).orElse(null);
+        if (user == null) {
+            recordFailedMobileOtpAttempt(mobile);
+            return;
+        }
+
+        MobileVerification verification = mobileVerificationRepository.findByUserAndOtpAndUsedFalse(user, otp).orElse(null);
+        if (verification == null) {
+            recordFailedMobileOtpAttempt(mobile);
+            return;
+        }
 
         if (verification.isExpired()) {
             throw new ValidationException("Mobile OTP expired. Please request a new one.");
@@ -69,6 +94,7 @@ public class MobileVerificationServiceImpl implements MobileVerificationService 
 
         user.setMobileVerified(true);
         userRepository.save(user);
+        mobileOtpAttempts.invalidate(mobile);
     }
 
     @Override

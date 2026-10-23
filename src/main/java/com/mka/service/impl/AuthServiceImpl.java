@@ -44,6 +44,49 @@ import java.time.LocalDateTime;
 @RequiredArgsConstructor
 public class AuthServiceImpl implements AuthService {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AuthServiceImpl.class);
+
+    private final com.github.benmanes.caffeine.cache.Cache<String, java.util.concurrent.atomic.AtomicInteger> failedLoginAttempts =
+            com.github.benmanes.caffeine.cache.Caffeine.newBuilder()
+                    .maximumSize(50_000)
+                    .expireAfterWrite(15, java.util.concurrent.TimeUnit.MINUTES)
+                    .build();
+
+    private final com.github.benmanes.caffeine.cache.Cache<String, java.util.concurrent.atomic.AtomicInteger> forgotPasswordOtpAttempts =
+            com.github.benmanes.caffeine.cache.Caffeine.newBuilder()
+                    .maximumSize(50_000)
+                    .expireAfterWrite(15, java.util.concurrent.TimeUnit.MINUTES)
+                    .build();
+
+    private void applyProgressiveDelay(String identifier) {
+        if (identifier == null) return;
+        int failures = failedLoginAttempts.get(identifier.toLowerCase(), k -> new java.util.concurrent.atomic.AtomicInteger(0)).incrementAndGet();
+        long delayMs = switch (failures) {
+            case 1 -> 100L;
+            case 2 -> 500L;
+            case 3 -> 1000L;
+            default -> 2000L;
+        };
+        try {
+            Thread.sleep(delayMs);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private void recordFailedForgotPasswordOtp(String identifier, User user) {
+        int attempts = forgotPasswordOtpAttempts.get(identifier.toLowerCase(), k -> new java.util.concurrent.atomic.AtomicInteger(0)).incrementAndGet();
+        if (attempts >= 5) {
+            if (user != null) {
+                emailVerificationRepository.deleteByUser(user);
+                mobileVerificationRepository.deleteByUser(user);
+            }
+            forgotPasswordOtpAttempts.invalidate(identifier.toLowerCase());
+            throw new ValidationException("Too many failed attempts. This OTP has been invalidated. Please request a new one.");
+        }
+        throw new ValidationException("Invalid or expired OTP code. " + (5 - attempts) + " attempt(s) remaining.");
+    }
+
     private final UserRepository userRepository;
     private final AdminRepository adminRepository;
     private final ProfileRepository profileRepository;
@@ -174,9 +217,16 @@ public class AuthServiceImpl implements AuthService {
         if (adminOpt.isPresent()) {
             Admin admin = adminOpt.get();
             if (!admin.getActive() || admin.getDeleted()) {
+                applyProgressiveDelay(input);
                 throw new UnauthorizedException("Admin account is deactivated or deleted");
             }
-            authenticateCredentials(admin.getEmail(), request.getPassword());
+            try {
+                authenticateCredentials(admin.getEmail(), request.getPassword());
+            } catch (BadCredentialsException ex) {
+                applyProgressiveDelay(input);
+                throw ex;
+            }
+            failedLoginAttempts.invalidate(input.toLowerCase());
             String token = jwtService.generateToken(admin.getEmail(), admin.getRole().name());
 
             return AuthResponse.builder()
@@ -205,13 +255,26 @@ public class AuthServiceImpl implements AuthService {
                     .or(() -> userRepository.findByMobileNumber(input));
         }
 
-        User user = userOpt.orElseThrow(() -> new ResourceNotFoundException("Account not found"));
+        if (userOpt.isEmpty()) {
+            applyProgressiveDelay(input);
+            throw new BadCredentialsException("Invalid email/mobile or password");
+        }
+
+        User user = userOpt.get();
 
         if (!user.getActive() || user.getDeleted()) {
+            applyProgressiveDelay(input);
             throw new UnauthorizedException("User account is inactive or deleted");
         }
 
-        authenticateCredentials(user.getEmail(), request.getPassword());
+        try {
+            authenticateCredentials(user.getEmail(), request.getPassword());
+        } catch (BadCredentialsException ex) {
+            applyProgressiveDelay(input);
+            throw ex;
+        }
+
+        failedLoginAttempts.invalidate(input.toLowerCase());
 
         if (!Boolean.TRUE.equals(user.getEmailVerified()) && !Boolean.TRUE.equals(user.getMobileVerified())) {
             throw new UnauthorizedException("Please verify your email or mobile OTP before logging in.");
@@ -260,7 +323,8 @@ public class AuthServiceImpl implements AuthService {
         User user = findUserByIdentifier(input);
 
         if (user == null) {
-            throw new ResourceNotFoundException("Account not found");
+            log.info("Forgot password requested for non-existent identifier: {}", input);
+            return; // Anti-enumeration: return silently with 200 OK
         }
 
         // Dispatch OTP via Email or Mobile SMS
@@ -278,22 +342,26 @@ public class AuthServiceImpl implements AuthService {
         User user = findUserByIdentifier(input);
 
         if (user == null) {
-            throw new ResourceNotFoundException("Account not found");
+            recordFailedForgotPasswordOtp(input, null);
+            return;
         }
 
         if (input.contains("@")) {
             EmailVerification verification = emailVerificationRepository.findByUserAndOtpAndUsedFalse(user, request.getOtp().trim())
-                    .orElseThrow(() -> new ValidationException("Invalid or expired OTP"));
-            if (verification.isExpired()) {
-                throw new ValidationException("OTP has expired. Please request a new one.");
+                    .orElse(null);
+            if (verification == null || verification.isExpired()) {
+                recordFailedForgotPasswordOtp(input, user);
+                return;
             }
         } else {
             MobileVerification verification = mobileVerificationRepository.findByUserAndOtpAndUsedFalse(user, request.getOtp().trim())
-                    .orElseThrow(() -> new ValidationException("Invalid or expired mobile OTP"));
-            if (verification.isExpired()) {
-                throw new ValidationException("Mobile OTP expired. Please request a new one.");
+                    .orElse(null);
+            if (verification == null || verification.isExpired()) {
+                recordFailedForgotPasswordOtp(input, user);
+                return;
             }
         }
+        forgotPasswordOtpAttempts.invalidate(input.toLowerCase());
     }
 
     @Override

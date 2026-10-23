@@ -371,7 +371,7 @@ class AuthServiceImplTest {
     }
 
     @Test
-    void testLogin_AccountNotFound_ThrowsResourceNotFoundException() {
+    void testLogin_AccountNotFound_ThrowsBadCredentialsException() {
         LoginRequest request = LoginRequest.builder()
                 .identifier("unknown@example.com")
                 .password("password123")
@@ -381,6 +381,6 @@ class AuthServiceImplTest {
         when(userRepository.findByEmail("unknown@example.com")).thenReturn(Optional.empty());
         when(userRepository.findByMobileNumber("unknown@example.com")).thenReturn(Optional.empty());
 
-        assertThrows(com.mka.exception.ResourceNotFoundException.class, () -> authService.login(request));
+        assertThrows(BadCredentialsException.class, () -> authService.login(request));
     }
 }

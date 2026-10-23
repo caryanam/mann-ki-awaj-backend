@@ -30,6 +30,23 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
     private final EmailService emailService;
     private final SecureRandom secureRandom = new SecureRandom();
 
+    private final com.github.benmanes.caffeine.cache.Cache<String, java.util.concurrent.atomic.AtomicInteger> otpAttempts =
+            com.github.benmanes.caffeine.cache.Caffeine.newBuilder()
+                    .maximumSize(50_000)
+                    .expireAfterWrite(15, java.util.concurrent.TimeUnit.MINUTES)
+                    .build();
+
+    private void recordFailedOtpAttempt(String email) {
+        int attempts = otpAttempts.get(email, k -> new java.util.concurrent.atomic.AtomicInteger(0)).incrementAndGet();
+        if (attempts >= 5) {
+            pendingRegistrationRepository.findByEmail(email).ifPresent(pendingRegistrationRepository::delete);
+            userRepository.findByEmail(email).ifPresent(emailVerificationRepository::deleteByUser);
+            otpAttempts.invalidate(email);
+            throw new ValidationException("Too many failed attempts. This OTP has been invalidated. Please request a new one.");
+        }
+        throw new ValidationException("Invalid OTP code. " + (5 - attempts) + " attempt(s) remaining.");
+    }
+
     @Override
     @Transactional
     public void sendVerificationOtp(User user) {
@@ -87,25 +104,33 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
 
             // Clean up pending registration
             pendingRegistrationRepository.delete(pending);
+            otpAttempts.invalidate(email);
             return;
         }
 
         // 2. Fallback for existing user verification
-        User user = userRepository.findByEmail(email)
-                .orElseThrow(() -> new ValidationException("Invalid or expired OTP code"));
+        Optional<User> userOpt = userRepository.findByEmail(email);
+        if (userOpt.isPresent()) {
+            User user = userOpt.get();
+            Optional<EmailVerification> verificationOpt = emailVerificationRepository.findByUserAndOtpAndUsedFalse(user, otp);
+            if (verificationOpt.isPresent()) {
+                EmailVerification verification = verificationOpt.get();
+                if (verification.isExpired()) {
+                    throw new ValidationException("OTP has expired. Please request a new one.");
+                }
 
-        EmailVerification verification = emailVerificationRepository.findByUserAndOtpAndUsedFalse(user, otp)
-                .orElseThrow(() -> new ValidationException("Invalid or expired OTP code"));
+                verification.setUsed(true);
+                emailVerificationRepository.save(verification);
 
-        if (verification.isExpired()) {
-            throw new ValidationException("OTP has expired. Please request a new one.");
+                user.setEmailVerified(true);
+                userRepository.save(user);
+                otpAttempts.invalidate(email);
+                return;
+            }
         }
 
-        verification.setUsed(true);
-        emailVerificationRepository.save(verification);
-
-        user.setEmailVerified(true);
-        userRepository.save(user);
+        // If not matched, record failed attempt
+        recordFailedOtpAttempt(email);
     }
 
     @Override

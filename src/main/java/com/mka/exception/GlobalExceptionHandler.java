@@ -137,6 +137,8 @@ public class GlobalExceptionHandler {
         String msg;
         if (fullError.contains("uk_profiles_username") || fullError.contains("profiles.username") || (fullError.contains("duplicate") && fullError.contains("username"))) {
             msg = "Username already taken";
+        } else if (fullError.contains("custom_topics") || fullError.contains("idx_custom_topics") || fullError.contains("topic")) {
+            msg = "A topic with this name already exists.";
         } else {
             msg = "A duplicate or conflicting resource already exists.";
         }

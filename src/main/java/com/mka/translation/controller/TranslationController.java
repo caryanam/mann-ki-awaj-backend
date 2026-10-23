@@ -21,8 +21,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 @RequestMapping("/api/v1/translation")
 public class TranslationController {
 
-    private static final int MAX_REQUESTS_PER_MINUTE = 300;
-    private final ConcurrentHashMap<String, RequestCounter> requestCounts = new ConcurrentHashMap<>();
+    private static final int MAX_REQUESTS_PER_MINUTE = 60;
+    private final com.github.benmanes.caffeine.cache.Cache<String, RequestCounter> requestCounts =
+            com.github.benmanes.caffeine.cache.Caffeine.newBuilder()
+                    .maximumSize(10_000)
+                    .expireAfterWrite(1, java.util.concurrent.TimeUnit.MINUTES)
+                    .build();
 
     private final TranslationService translationService;
 
@@ -48,18 +52,8 @@ public class TranslationController {
         }
 
         long now = System.currentTimeMillis();
-        RequestCounter counter = requestCounts.compute(clientIp, (ip, current) -> {
-            if (current == null || now > current.resetTimeMs) {
-                RequestCounter fresh = new RequestCounter(now + 60_000);
-                fresh.count.set(1);
-                return fresh;
-            } else {
-                current.count.incrementAndGet();
-                return current;
-            }
-        });
-
-        return counter.count.get() > MAX_REQUESTS_PER_MINUTE;
+        RequestCounter counter = requestCounts.get(clientIp, ip -> new RequestCounter(now + 60_000));
+        return counter.count.incrementAndGet() > MAX_REQUESTS_PER_MINUTE;
     }
 
     @PostMapping("/translate")

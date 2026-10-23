@@ -24,13 +24,11 @@ public class TranslationServiceImpl implements TranslationService {
     private static final Logger log = LoggerFactory.getLogger(TranslationServiceImpl.class);
 
     private static final int MAX_CACHE_SIZE = 5000;
-    private final java.util.Map<String, String> translationCache = new java.util.LinkedHashMap<String, String>(MAX_CACHE_SIZE, 0.75f, true) {
-        @Override
-        protected boolean removeEldestEntry(java.util.Map.Entry<String, String> eldest) {
-            return size() > MAX_CACHE_SIZE;
-        }
-    };
-    private final java.util.Map<String, String> syncCache = java.util.Collections.synchronizedMap(translationCache);
+    private final com.github.benmanes.caffeine.cache.Cache<String, String> translationCache =
+            com.github.benmanes.caffeine.cache.Caffeine.newBuilder()
+                    .maximumSize(10_000)
+                    .expireAfterWrite(24, java.util.concurrent.TimeUnit.HOURS)
+                    .build();
 
     private final OpenAITranslationProvider openAiProvider;
     private final java.util.Set<String> pending = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -61,7 +59,7 @@ public class TranslationServiceImpl implements TranslationService {
         String cleanText = sanitizeEncodedSymbols(text.trim());
         String key = sourceLanguage.trim().toUpperCase(java.util.Locale.ROOT) + ":"
                 + targetLanguage.trim().toUpperCase(java.util.Locale.ROOT) + ":" + cleanText;
-        String cached = syncCache.get(key);
+        String cached = translationCache.getIfPresent(key);
         if (cached != null) {
             return TranslationResponse.builder().originalText(text).translatedText(cached)
                     .sourceLanguage(sourceLanguage).targetLanguage(targetLanguage).engine("cache").cached(true).build();
@@ -131,7 +129,7 @@ public class TranslationServiceImpl implements TranslationService {
         }
 
         String cacheKey = srcLang.toUpperCase() + ":" + tgtLang.toUpperCase() + ":" + cleanText;
-        String cachedText = syncCache.get(cacheKey);
+        String cachedText = translationCache.getIfPresent(cacheKey);
         if (cachedText != null) {
             return TranslationResponse.builder()
                     .originalText(cleanText)
@@ -159,7 +157,7 @@ public class TranslationServiceImpl implements TranslationService {
                 long duration = System.currentTimeMillis() - startTime;
                 if (response != null && response.getTranslatedText() != null && !response.getTranslatedText().isBlank()) {
                     log.info("OpenAI Translation completed successfully: [{}] -> [{}] in {}ms", srcLang, tgtLang, duration);
-                    syncCache.put(cacheKey, response.getTranslatedText());
+                    translationCache.put(cacheKey, response.getTranslatedText());
                     return response;
                 }
             } catch (Exception ex) {
@@ -174,7 +172,7 @@ public class TranslationServiceImpl implements TranslationService {
         String sanitizedText = sanitizeEncodedSymbols(cleanText);
         String gtxTranslated = translateViaGoogleGtx(sanitizedText, tgtLang);
         if (gtxTranslated != null && !gtxTranslated.isBlank() && !gtxTranslated.equals(sanitizedText)) {
-            syncCache.put(cacheKey, gtxTranslated);
+            translationCache.put(cacheKey, gtxTranslated);
             return TranslationResponse.builder()
                     .originalText(sanitizedText)
                     .translatedText(gtxTranslated)
