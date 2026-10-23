@@ -25,84 +25,110 @@ public class SecurityConfig {
 
     private final JwtFilter jwtFilter;
 
+    @org.springframework.beans.factory.annotation.Value("${app.swagger.enabled:true}")
+    private boolean swaggerEnabled;
+
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
 
         http
                 .csrf(csrf -> csrf.disable())
 
+                .headers(headers -> headers
+                        .httpStrictTransportSecurity(hsts -> hsts
+                                .includeSubDomains(true)
+                                .maxAgeInSeconds(31536000))
+                        .contentTypeOptions(org.springframework.security.config.Customizer.withDefaults())
+                        .frameOptions(frame -> frame.sameOrigin())
+                        .referrerPolicy(referrer -> referrer.policy(
+                                org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN))
+                )
+
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
 
                 .sessionManagement(session ->
                         session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 
-                .authorizeHttpRequests(auth -> auth
+                .authorizeHttpRequests(auth -> {
+                    auth
+                            // Health check endpoint for container/orchestrator
+                            .requestMatchers("/actuator/health").permitAll()
 
-                        // Authentication & Public APIs
-                        .requestMatchers(
-                                "/api/auth/**",
-                                "/api/v1/translation/**",
-                                "/api/mood/**"
-                        ).permitAll()
+                            // Authentication & Public APIs
+                            .requestMatchers(
+                                    "/api/auth/**",
+                                    "/api/v1/translation/**",
+                                    "/api/mood/**"
+                            ).permitAll()
 
-                        // Public, read-only published music catalog
-                        .requestMatchers(
-                                org.springframework.http.HttpMethod.GET,
-                                "/api/music/tracks",
-                                "/api/music/tracks/*"
-                        ).permitAll()
+                            // Public, read-only published music catalog
+                            .requestMatchers(
+                                    org.springframework.http.HttpMethod.GET,
+                                    "/api/music/tracks",
+                                    "/api/music/tracks/*"
+                            ).permitAll()
 
-                        // Static uploaded files and published music media
-                        .requestMatchers("/uploads/**", "/media/music/**").permitAll()
+                            // Static uploaded files and published music media
+                            .requestMatchers("/uploads/**", "/media/music/**").permitAll()
 
-                        // Public feed, posts, comments, profiles & reasons view
-                        .requestMatchers(
-                                org.springframework.http.HttpMethod.GET,
-                                "/api/posts",
-                                "/api/posts/*",
-                                "/api/posts/**",
-                                "/api/posts/*/comments",
-                                "/api/profile/*",
-                                "/api/users/*",
-                                "/api/report-reasons",
-                                "/api/mood/india",
-                                "/api/topics",
-                                "/api/topics/*",
-                                "/api/topics/*/comments",
-                                "/api/pulse",
-                                "/api/pulse/*",
-                                "/api/pulse/**",
-                                "/api/v1/pulse",
-                                "/api/v1/pulse/*",
-                                "/api/v1/pulse/**",
-                                "/api/pulse-items",
-                                "/api/pulse-items/*",
-                                "/api/pulse-items/**",
-                                "/api/v1/pulse-items",
-                                "/api/v1/pulse-items/*",
-                                "/api/v1/pulse-items/**"
-                        ).permitAll()
+                            // Public feed, posts, comments, profiles & reasons view
+                            .requestMatchers(
+                                    org.springframework.http.HttpMethod.GET,
+                                    "/api/posts",
+                                    "/api/posts/*",
+                                    "/api/posts/**",
+                                    "/api/posts/*/comments",
+                                    "/api/profile/*",
+                                    "/api/users/*",
+                                    "/api/report-reasons",
+                                    "/api/mood/india",
+                                    "/api/topics",
+                                    "/api/topics/*",
+                                    "/api/topics/*/comments",
+                                    "/api/pulse",
+                                    "/api/pulse/*",
+                                    "/api/pulse/**",
+                                    "/api/v1/pulse",
+                                    "/api/v1/pulse/*",
+                                    "/api/v1/pulse/**",
+                                    "/api/pulse-items",
+                                    "/api/pulse-items/*",
+                                    "/api/pulse-items/**",
+                                    "/api/v1/pulse-items",
+                                    "/api/v1/pulse-items/*",
+                                    "/api/v1/pulse-items/**"
+                            ).permitAll()
 
-                        // Admin APIs
-                        .requestMatchers("/api/admin/**", "/api/v1/admin/**").hasRole("ADMIN")
+                            // Admin APIs
+                            .requestMatchers("/api/admin/**", "/api/v1/admin/**").hasRole("ADMIN");
 
-                        // Swagger APIs
-                        .requestMatchers(
+                    // Swagger APIs - permitAll only if enabled, else require ADMIN
+                    if (swaggerEnabled) {
+                        auth.requestMatchers(
                                 "/swagger-ui/**",
                                 "/swagger-ui.html",
                                 "/v3/api-docs/**",
                                 "/webjars/**"
-                        ).permitAll()
+                        ).permitAll();
+                    } else {
+                        auth.requestMatchers(
+                                "/swagger-ui/**",
+                                "/swagger-ui.html",
+                                "/v3/api-docs/**",
+                                "/webjars/**"
+                        ).hasRole("ADMIN");
+                    }
 
-                        // CORS Preflight
-                        .requestMatchers(
-                                org.springframework.http.HttpMethod.OPTIONS,
-                                "/**"
-                        ).permitAll()
+                    auth
+                            // CORS Preflight
+                            .requestMatchers(
+                                    org.springframework.http.HttpMethod.OPTIONS,
+                                    "/**"
+                            ).permitAll()
 
-                        // Every other API requires authentication
-                        .anyRequest().authenticated()
-                )
+                            // Every other API requires authentication
+                            .anyRequest().authenticated();
+                })
 
                 .exceptionHandling(exception -> exception
 
@@ -113,10 +139,13 @@ public class SecurityConfig {
                             response.setCharacterEncoding("UTF-8");
                             String origin = request.getHeader("Origin");
                             if (origin != null && !origin.isBlank()) {
-                                response.setHeader("Access-Control-Allow-Origin", origin);
-                                response.setHeader("Access-Control-Allow-Credentials", "true");
-                                response.setHeader("Access-Control-Allow-Headers", "*");
-                                response.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+                                CorsConfiguration config = corsConfigurationSource().getCorsConfiguration(request);
+                                if (config != null && config.checkOrigin(origin) != null) {
+                                    response.setHeader("Access-Control-Allow-Origin", origin);
+                                    response.setHeader("Access-Control-Allow-Credentials", "true");
+                                    response.setHeader("Access-Control-Allow-Headers", "*");
+                                    response.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+                                }
                             }
 
                             response.getWriter().write("""
@@ -135,10 +164,13 @@ public class SecurityConfig {
                             response.setCharacterEncoding("UTF-8");
                             String origin = request.getHeader("Origin");
                             if (origin != null && !origin.isBlank()) {
-                                response.setHeader("Access-Control-Allow-Origin", origin);
-                                response.setHeader("Access-Control-Allow-Credentials", "true");
-                                response.setHeader("Access-Control-Allow-Headers", "*");
-                                response.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+                                CorsConfiguration config = corsConfigurationSource().getCorsConfiguration(request);
+                                if (config != null && config.checkOrigin(origin) != null) {
+                                    response.setHeader("Access-Control-Allow-Origin", origin);
+                                    response.setHeader("Access-Control-Allow-Credentials", "true");
+                                    response.setHeader("Access-Control-Allow-Headers", "*");
+                                    response.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+                                }
                             }
 
                             response.getWriter().write("""

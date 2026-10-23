@@ -177,6 +177,26 @@ public class JwtFilter extends OncePerRequestFilter {
     private final JwtService jwtService;
     private final CustomUserDetailsService userDetailsService;
 
+    private static final java.util.List<String> ALLOWED_ORIGIN_PREFIXES = java.util.List.of(
+            "https://awaazmanki.com",
+            "https://www.awaazmanki.com",
+            "https://api.awaazmanki.com",
+            "http://localhost:",
+            "http://127.0.0.1:"
+    );
+
+    private boolean isAllowedOrigin(String origin) {
+        if (origin == null || origin.isBlank()) return false;
+        String clean = origin.trim().toLowerCase(java.util.Locale.ROOT);
+        if (clean.equals("http://localhost") || clean.equals("http://127.0.0.1")) return true;
+        for (String prefix : ALLOWED_ORIGIN_PREFIXES) {
+            if (clean.startsWith(prefix.toLowerCase(java.util.Locale.ROOT))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @Override
     protected void doFilterInternal(
             HttpServletRequest request,
@@ -250,7 +270,7 @@ public class JwtFilter extends OncePerRequestFilter {
             response.setCharacterEncoding("UTF-8");
 
             String origin = request.getHeader("Origin");
-            if (origin != null && !origin.isBlank()) {
+            if (isAllowedOrigin(origin)) {
                 response.setHeader("Access-Control-Allow-Origin", origin);
                 response.setHeader("Access-Control-Allow-Credentials", "true");
                 response.setHeader("Access-Control-Allow-Headers", "*");
