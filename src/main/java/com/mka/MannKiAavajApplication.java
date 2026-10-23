@@ -24,7 +24,11 @@ public class MannKiAavajApplication {
         String port = context.getEnvironment().getProperty("server.port", "8080");
 
         String[] activeProfiles = context.getEnvironment().getActiveProfiles();
-        String profilesStr = activeProfiles.length > 0 ? String.join(", ", activeProfiles) : "default (dev)";
+        String profilesStr = activeProfiles.length > 0
+                ? String.join(", ", activeProfiles)
+                : (context.getEnvironment().getDefaultProfiles().length > 0
+                        ? String.join(", ", context.getEnvironment().getDefaultProfiles())
+                        : "dev");
         org.slf4j.LoggerFactory.getLogger(MannKiAavajApplication.class)
                 .info("Application started with active Spring Profile(s): [{}]", profilesStr);
 

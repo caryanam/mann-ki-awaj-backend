@@ -25,6 +25,9 @@ public class ProductionSecurityValidator {
         log.info("Validating production environment configuration...");
 
         String dbPassword = environment.getProperty("SPRING_DATASOURCE_PASSWORD");
+        if (dbPassword == null || dbPassword.trim().isEmpty()) {
+            dbPassword = environment.getProperty("spring.datasource.password");
+        }
         if (dbPassword == null || dbPassword.trim().isEmpty() || "Root".equalsIgnoreCase(dbPassword.trim())) {
             throw new IllegalStateException(
                     "FATAL SECURITY VIOLATION: Production profile ('prod') requires a secure, non-default SPRING_DATASOURCE_PASSWORD. " +
@@ -32,6 +35,9 @@ public class ProductionSecurityValidator {
         }
 
         String jwtSecret = environment.getProperty("JWT_SECRET");
+        if (jwtSecret == null || jwtSecret.trim().isEmpty()) {
+            jwtSecret = environment.getProperty("jwt.secret");
+        }
         if (jwtSecret == null || jwtSecret.trim().isEmpty() || DEFAULT_DEV_JWT_SECRET.equals(jwtSecret.trim())) {
             throw new IllegalStateException(
                     "FATAL SECURITY VIOLATION: Production profile ('prod') requires a strong, unique JWT_SECRET environment variable. " +
