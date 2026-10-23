@@ -38,10 +38,12 @@ public class FileUploadController {
             @RequestParam("file") MultipartFile file,
             Principal principal) {
 
-        User currentUser = null;
-        if (principal != null && principal.getName() != null) {
-            currentUser = userRepository.findByEmail(principal.getName()).orElse(null);
+        if (principal == null || principal.getName() == null) {
+            throw new com.mka.exception.UnauthorizedException("Authentication required to upload media files");
         }
+
+        User currentUser = userRepository.findByEmail(principal.getName()).orElseThrow(
+                () -> new com.mka.exception.UnauthorizedException("Authenticated user not found"));
 
         String imageUrl = aiService.moderateAndSaveImage(file, currentUser);
 
@@ -134,6 +136,7 @@ public class FileUploadController {
 
             return ResponseEntity.ok()
                     .header(HttpHeaders.CONTENT_TYPE, contentType)
+                    .header("X-Content-Type-Options", "nosniff")
                     .body(imageBytes);
 
         } catch (Exception e) {

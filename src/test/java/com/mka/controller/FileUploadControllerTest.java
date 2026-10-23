@@ -51,6 +51,18 @@ class FileUploadControllerTest {
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertArrayEquals("valid-image-content".getBytes(StandardCharsets.UTF_8), response.getBody());
+        assertEquals("nosniff", response.getHeaders().getFirst("X-Content-Type-Options"));
+    }
+
+    @Test
+    void uploadImage_WithoutPrincipal_ThrowsUnauthorizedException() {
+        org.springframework.mock.web.MockMultipartFile file = new org.springframework.mock.web.MockMultipartFile(
+                "file", "photo.png", "image/png", new byte[]{1, 2, 3});
+
+        org.junit.jupiter.api.Assertions.assertThrows(
+                com.mka.exception.UnauthorizedException.class,
+                () -> controller.uploadImage(file, null)
+        );
     }
 
     @Test

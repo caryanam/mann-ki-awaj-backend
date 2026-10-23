@@ -96,13 +96,32 @@ public class AiServiceImpl implements AiService {
             throw new BadRequestException("Uploaded image file is empty.");
         }
 
-        String contentType = file.getContentType();
-        if (contentType == null || !contentType.toLowerCase().startsWith("image/")) {
-            String orig = file.getOriginalFilename();
-            boolean isImgExt = orig != null && orig.matches("(?i).*\\.(jpg|jpeg|png|webp|gif|bmp|svg|tiff|avif|heic)$");
-            if (!isImgExt) {
-                throw new BadRequestException("Only valid image files are allowed.");
-            }
+        String contentType = file.getContentType() != null ? file.getContentType().toLowerCase().trim() : "";
+        String originalName = file.getOriginalFilename() != null ? file.getOriginalFilename().trim() : "";
+        String lowerName = originalName.toLowerCase();
+
+        // 1. Strict SVG block
+        if (contentType.contains("svg") || lowerName.endsWith(".svg")) {
+            throw new BadRequestException("SVG files are strictly prohibited for security reasons.");
+        }
+
+        // 2. Strict Extension allowlist
+        boolean validExt = lowerName.endsWith(".jpg")
+                || lowerName.endsWith(".jpeg")
+                || lowerName.endsWith(".png")
+                || lowerName.endsWith(".webp")
+                || lowerName.endsWith(".gif");
+        if (!validExt) {
+            throw new BadRequestException("Only JPEG, PNG, WebP, and GIF image files are allowed.");
+        }
+
+        // 3. Strict Content-Type allowlist (if provided)
+        if (!contentType.isEmpty() && !contentType.equals("image/jpeg")
+                && !contentType.equals("image/jpg")
+                && !contentType.equals("image/png")
+                && !contentType.equals("image/webp")
+                && !contentType.equals("image/gif")) {
+            throw new BadRequestException("Unsupported image content type: " + contentType);
         }
 
         if (file.getSize() > 10 * 1024 * 1024) {
@@ -111,6 +130,26 @@ public class AiServiceImpl implements AiService {
 
         try {
             byte[] bytes = file.getBytes();
+            if (bytes.length < 12) {
+                throw new BadRequestException("Image file is corrupted or too small.");
+            }
+
+            // 4. Inspect content for SVG tags (prevent polyglot XML/SVG in renamed files)
+            String headerText = new String(bytes, 0, Math.min(bytes.length, 512), java.nio.charset.StandardCharsets.UTF_8).toLowerCase();
+            if (headerText.contains("<svg") || headerText.contains("<?xml") && headerText.contains("svg")) {
+                throw new BadRequestException("SVG content detected. SVG files are strictly prohibited.");
+            }
+
+            // 5. Magic Bytes validation
+            boolean isJpeg = (bytes[0] == (byte) 0xFF && bytes[1] == (byte) 0xD8 && bytes[2] == (byte) 0xFF);
+            boolean isPng = (bytes[0] == (byte) 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47);
+            boolean isGif = (bytes[0] == 'G' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == '8');
+            boolean isWebp = (bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F'
+                    && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P');
+
+            if (!isJpeg && !isPng && !isGif && !isWebp) {
+                throw new BadRequestException("Invalid image file signature. File does not match allowed image formats (JPEG, PNG, WebP, GIF).");
+            }
 
             java.io.File uploadsDir = new java.io.File("uploads");
             if (!uploadsDir.exists()) {
@@ -118,7 +157,6 @@ public class AiServiceImpl implements AiService {
             }
 
             String ext = ".jpg";
-            String originalName = file.getOriginalFilename();
             if (originalName != null && originalName.contains(".")) {
                 ext = originalName.substring(originalName.lastIndexOf("."));
             }
