@@ -58,7 +58,6 @@ public class CommentServiceImpl implements CommentService {
     private final TranslationService translationService;
 
     @Override
-    @Transactional
     public CommentResponse createComment(String email, Long postId, CreateCommentRequest request) {
         validateNewComment(request);
         User user = userRepository.findByEmail(email)
@@ -67,8 +66,14 @@ public class CommentServiceImpl implements CommentService {
         Post post = postRepository.findByIdAndStatus(postId, PostStatus.ACTIVE)
                 .orElseThrow(() -> new ResourceNotFoundException("Post not found with id: " + postId));
 
+        // Moderate OUTSIDE database transaction
         moderateTextIfPresent(user, request);
 
+        return persistComment(user, post, postId, request);
+    }
+
+    @Transactional
+    public CommentResponse persistComment(User user, Post post, Long postId, CreateCommentRequest request) {
         Profile userProfile = profileRepository.findByUser(user).orElse(null);
         String avatar = userProfile != null && userProfile.getAvatar() != null
                 ? userProfile.getAvatar() : "avatar_default";
@@ -105,7 +110,6 @@ public class CommentServiceImpl implements CommentService {
     }
 
     @Override
-    @Transactional
     public CommentResponse createTopicComment(String email, Long topicId, CreateCommentRequest request) {
         validateNewComment(request);
         User user = userRepository.findByEmail(email)
@@ -113,7 +117,14 @@ public class CommentServiceImpl implements CommentService {
         CustomTopic topic = customTopicRepository.findById(topicId)
                 .orElseThrow(() -> new ResourceNotFoundException("Topic not found with id: " + topicId));
 
+        // Moderate OUTSIDE database transaction
         moderateTextIfPresent(user, request);
+
+        return persistTopicComment(user, topic, request);
+    }
+
+    @Transactional
+    public CommentResponse persistTopicComment(User user, CustomTopic topic, CreateCommentRequest request) {
         Profile profile = profileRepository.findByUser(user).orElse(null);
         String avatar = profile != null && profile.getAvatar() != null ? profile.getAvatar() : "avatar_default";
 
@@ -131,7 +142,6 @@ public class CommentServiceImpl implements CommentService {
     }
 
     @Override
-    @Transactional
     public CommentResponse createPulseComment(String email, Long pulseItemId, CreateCommentRequest request) {
         validateNewComment(request);
         User user = userRepository.findByEmail(email)
@@ -145,8 +155,14 @@ public class CommentServiceImpl implements CommentService {
             throw new ResourceNotFoundException("Pulse item not found or not available for discussion: " + pulseItemId);
         }
 
+        // Moderate OUTSIDE database transaction
         moderateTextIfPresent(user, request);
 
+        return persistPulseComment(user, pulseItem, pulseItemId, request);
+    }
+
+    @Transactional
+    public CommentResponse persistPulseComment(User user, PulseItem pulseItem, Long pulseItemId, CreateCommentRequest request) {
         Profile userProfile = profileRepository.findByUser(user).orElse(null);
         String avatar = userProfile != null && userProfile.getAvatar() != null
                 ? userProfile.getAvatar() : "avatar_default";
@@ -170,7 +186,6 @@ public class CommentServiceImpl implements CommentService {
     }
 
     @Override
-    @Transactional
     public CommentResponse replyToComment(String email, Long commentId, CreateCommentRequest request) {
         validateNewComment(request);
         User user = userRepository.findByEmail(email)
@@ -188,8 +203,14 @@ public class CommentServiceImpl implements CommentService {
             }
         }
 
+        // Moderate OUTSIDE database transaction
         moderateTextIfPresent(user, request);
 
+        return persistReplyComment(user, parentComment, request);
+    }
+
+    @Transactional
+    public CommentResponse persistReplyComment(User user, Comment parentComment, CreateCommentRequest request) {
         Profile userProfile = profileRepository.findByUser(user).orElse(null);
         String avatar = userProfile != null && userProfile.getAvatar() != null
                 ? userProfile.getAvatar() : "avatar_default";
@@ -385,7 +406,6 @@ public class CommentServiceImpl implements CommentService {
     }
 
     @Override
-    @Transactional
     public CommentResponse updateComment(String email, Long id, CreateCommentRequest request) {
         if (request == null || request.getContent() == null || request.getContent().trim().isEmpty()) {
             throw new IllegalArgumentException("Comment content cannot be empty");
@@ -400,11 +420,16 @@ public class CommentServiceImpl implements CommentService {
             throw new IllegalArgumentException("User not authorized to update this comment");
         }
 
+        // Moderate OUTSIDE database transaction
         moderateTextIfPresent(user, request);
 
-        comment.setOriginalContent(request.getContent());
-        Comment updated = commentRepository.save(comment);
+        return persistUpdatedComment(user, comment, request.getContent());
+    }
 
+    @Transactional
+    public CommentResponse persistUpdatedComment(User user, Comment comment, String content) {
+        comment.setOriginalContent(content);
+        Comment updated = commentRepository.save(comment);
         return mapToResponse(updated, user);
     }
 
@@ -493,6 +518,9 @@ public class CommentServiceImpl implements CommentService {
             if (!u.contains("@") && !u.contains(" ") && !u.equalsIgnoreCase("anonymous") && !u.startsWith("user_")) {
                 return u.startsWith("@") ? u : "@" + u;
             }
+        }
+        if (user != null && user.getId() != null) {
+            return "user_" + user.getId();
         }
         return "Anonymous";
     }

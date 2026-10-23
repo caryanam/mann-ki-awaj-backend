@@ -83,7 +83,6 @@ public class PostServiceImpl implements PostService {
 
 
     @Override
-    @Transactional
     public PostResponse createPost(String email, CreatePostRequest request) {
         validatePostContent(request);
 
@@ -120,10 +119,18 @@ public class PostServiceImpl implements PostService {
         }
         String fullPostText = fullPostTextBuilder.toString().trim();
 
+        // 1. Moderate content OUTSIDE the database transaction to prevent pool starvation
         if (!fullPostText.isBlank()) {
             aiService.moderateContent(user, fullPostText, "POST");
         }
 
+        // 2. Short database transaction for persistence
+        return persistPost(user, profile, avatar, preferredLang, handle, rawContent, originalLang, request);
+    }
+
+    @Transactional
+    public PostResponse persistPost(User user, Profile profile, String avatar, String preferredLang,
+                                   String handle, String rawContent, String originalLang, CreatePostRequest request) {
         String reqTopic = request.getTopic() != null ? request.getTopic().trim() : null;
         String reqSubtopic = request.getSubtopic() != null ? request.getSubtopic().trim() : null;
 
@@ -265,13 +272,10 @@ public class PostServiceImpl implements PostService {
             posts = postRepository.findByStatus(PostStatus.ACTIVE, candidatePageable);
         }
 
-        Page<Comment> topicOpinions = isMusicFeed
+        Page<Comment> topicOpinions = (isMusicFeed || topic == null || topic.isBlank())
                 ? Page.empty(candidatePageable)
-                : (topic != null && !topic.isBlank()
-                    ? commentRepository.findByCustomTopicNameIgnoreCaseAndParentCommentIsNullAndStatus(
-                            topic.trim(), CommentStatus.ACTIVE, candidatePageable)
-                    : commentRepository.findByCustomTopicIsNotNullAndParentCommentIsNullAndStatus(
-                            CommentStatus.ACTIVE, candidatePageable));
+                : commentRepository.findByCustomTopicNameIgnoreCaseAndParentCommentIsNullAndStatus(
+                        topic.trim(), CommentStatus.ACTIVE, candidatePageable);
 
         Page<PulseItem> pulseItems;
         if (isMusicFeed) {
@@ -401,7 +405,6 @@ public class PostServiceImpl implements PostService {
     }
 
     @Override
-    @Transactional
     public PostResponse updatePost(String email, Long id, UpdatePostRequest request) {
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found with email: " + email));
@@ -413,8 +416,17 @@ public class PostServiceImpl implements PostService {
             throw new IllegalArgumentException("User not authorized to update this post");
         }
 
+        // Moderate OUTSIDE database transaction
         if (request.getContent() != null && !request.getContent().isBlank()) {
             aiService.moderateContent(user, request.getContent(), "POST");
+        }
+
+        return applyPostUpdate(user, post, request);
+    }
+
+    @Transactional
+    public PostResponse applyPostUpdate(User user, Post post, UpdatePostRequest request) {
+        if (request.getContent() != null && !request.getContent().isBlank()) {
             post.setOriginalContent(request.getContent());
         }
 
@@ -934,6 +946,9 @@ public class PostServiceImpl implements PostService {
             if (!u.contains("@") && !u.contains(" ") && !u.equalsIgnoreCase("anonymous") && !u.startsWith("user_")) {
                 return u.startsWith("@") ? u : "@" + u;
             }
+        }
+        if (user != null && user.getId() != null) {
+            return "user_" + user.getId();
         }
         return "Anonymous";
     }

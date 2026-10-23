@@ -322,4 +322,21 @@ class CommentServiceImplTest {
         assertFalse(response.getUsername().contains("secret.agent"));
         assertFalse(response.getUsername().contains("@"));
     }
+
+    @Test
+    void testCreateComment_ModerationFailure_DoesNotPersistComment() {
+        com.mka.dto.request.CreateCommentRequest request =
+                new com.mka.dto.request.CreateCommentRequest("Violating comment text", "EN");
+
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(testUser));
+        when(postRepository.findByIdAndStatus(100L, PostStatus.ACTIVE)).thenReturn(Optional.of(testPost));
+        doThrow(new IllegalArgumentException("Comment violates policy"))
+                .when(aiService).moderateContent(any(), any(), any());
+
+        assertThrows(IllegalArgumentException.class, () ->
+                commentService.createComment("user@example.com", 100L, request));
+
+        verify(commentRepository, never()).save(any());
+        verify(postRepository, never()).incrementCommentCount(any());
+    }
 }

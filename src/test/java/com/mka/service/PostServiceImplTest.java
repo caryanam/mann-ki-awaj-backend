@@ -1,6 +1,7 @@
 package com.mka.service;
 
 import com.mka.dto.request.CreatePostRequest;
+import com.mka.dto.request.UpdatePostRequest;
 import com.mka.dto.response.PostResponse;
 import com.mka.entity.Post;
 import com.mka.entity.Profile;
@@ -145,6 +146,35 @@ class PostServiceImplTest {
         assertEquals(PostStatus.ACTIVE, response.getStatus());
         verify(aiService).moderateContent(any(), any(), any());
         verify(postRepository).save(any(Post.class));
+    }
+
+    @Test
+    void testCreatePost_ModerationFailure_DoesNotPersistPost() {
+        CreatePostRequest request = new CreatePostRequest();
+        request.setContent("Violating text");
+        request.setTopic("GENERAL");
+        request.setType(PostType.TEXT);
+
+        when(userRepository.findByEmail("test@example.com")).thenReturn(Optional.of(testUser));
+        doThrow(new IllegalArgumentException("Content violates policy"))
+                .when(aiService).moderateContent(any(), any(), any());
+
+        assertThrows(IllegalArgumentException.class, () -> postService.createPost("test@example.com", request));
+        verify(postRepository, never()).save(any(Post.class));
+    }
+
+    @Test
+    void testUpdatePost_ModerationFailure_DoesNotPersistUpdate() {
+        UpdatePostRequest request = new UpdatePostRequest();
+        request.setContent("Updated violating text");
+
+        when(userRepository.findByEmail("test@example.com")).thenReturn(Optional.of(testUser));
+        when(postRepository.findByIdAndStatus(10L, PostStatus.ACTIVE)).thenReturn(Optional.of(testPost));
+        doThrow(new IllegalArgumentException("Content violates policy"))
+                .when(aiService).moderateContent(any(), any(), any());
+
+        assertThrows(IllegalArgumentException.class, () -> postService.updatePost("test@example.com", 10L, request));
+        verify(postRepository, never()).save(any(Post.class));
     }
 
     @Test

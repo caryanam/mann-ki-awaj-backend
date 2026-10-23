@@ -11,6 +11,7 @@ import com.mka.config.MusicUploadProperties;
 @EnableConfigurationProperties({MusicStorageProperties.class, MusicUploadProperties.class})
 @EnableJpaAuditing
 @org.springframework.scheduling.annotation.EnableScheduling
+@org.springframework.scheduling.annotation.EnableAsync
 public class MannKiAavajApplication {
 
     @jakarta.annotation.PostConstruct

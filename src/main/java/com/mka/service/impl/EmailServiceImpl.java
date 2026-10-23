@@ -2,16 +2,26 @@ package com.mka.service.impl;
 
 import com.mka.service.EmailService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.util.concurrent.Executor;
+
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class EmailServiceImpl implements EmailService {
 
     private final JavaMailSender mailSender;
+
+    @Qualifier("mailExecutor")
+    private final Executor mailExecutor;
 
     @Value("${spring.mail.username:noreply@mannkiaavaj.com}")
     private String fromEmail;
@@ -27,6 +37,23 @@ public class EmailServiceImpl implements EmailService {
 
     @Override
     public void sendEmail(String toEmail, String subject, String body) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    dispatchAsync(toEmail, subject, body);
+                }
+            });
+        } else {
+            dispatchAsync(toEmail, subject, body);
+        }
+    }
+
+    private void dispatchAsync(String toEmail, String subject, String body) {
+        mailExecutor.execute(() -> doSendEmail(toEmail, subject, body));
+    }
+
+    private void doSendEmail(String toEmail, String subject, String body) {
         try {
             SimpleMailMessage message = new SimpleMailMessage();
             message.setFrom(fromEmail);
@@ -34,9 +61,9 @@ public class EmailServiceImpl implements EmailService {
             message.setSubject(subject);
             message.setText(body);
             mailSender.send(message);
+            log.info("Email sent successfully to {}", toEmail);
         } catch (Exception e) {
-            System.err.println("SMTP Error sending mail to " + toEmail + ": " + e.getMessage());
-            e.printStackTrace();
+            log.warn("SMTP Error sending mail to {}: {}", toEmail, e.getMessage());
         }
     }
 }
