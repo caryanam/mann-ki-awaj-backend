@@ -23,17 +23,23 @@ public class MannKiAavajApplication {
         org.springframework.context.ConfigurableApplicationContext context = SpringApplication.run(MannKiAavajApplication.class, args);
         String port = context.getEnvironment().getProperty("server.port", "8080");
 
+        String[] activeProfiles = context.getEnvironment().getActiveProfiles();
+        String profilesStr = activeProfiles.length > 0 ? String.join(", ", activeProfiles) : "default (dev)";
+        org.slf4j.LoggerFactory.getLogger(MannKiAavajApplication.class)
+                .info("Application started with active Spring Profile(s): [{}]", profilesStr);
+
         System.out.printf("""
               ====================================================
                 MANN KI AAVAJ BACKEND STARTED SUCCESSFULLY
               ====================================================
 
-             Application : Mann Ki Aavaj (Voice of the Heart)
-             Server      : http://localhost:%s
-             Swagger UI  : http://localhost:%s/swagger-ui/index.html
-             OpenAPI Doc : http://localhost:%s/v3/api-docs
+             Application    : Mann Ki Aavaj (Voice of the Heart)
+             Active Profile : %s
+             Server         : http://localhost:%s
+             Swagger UI     : http://localhost:%s/swagger-ui/index.html
+             OpenAPI Doc    : http://localhost:%s/v3/api-docs
 
               ====================================================
-             %n""", port, port, port);
+             %n""", profilesStr, port, port, port);
     }
 }

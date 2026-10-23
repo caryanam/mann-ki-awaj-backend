@@ -74,7 +74,7 @@ public class EmailVerificationServiceImpl implements EmailVerificationService {
     }
 
     @Override
-    @Transactional
+    @Transactional(noRollbackFor = ValidationException.class)
     public void verifyEmail(VerifyEmailRequest request) {
         String email = request.getEmail().trim().toLowerCase();
         String otp = request.getOtp().trim();

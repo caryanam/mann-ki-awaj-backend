@@ -231,6 +231,21 @@ public class GlobalExceptionHandler {
         return new ResponseEntity<>(response, HttpStatus.INTERNAL_SERVER_ERROR);
     }
 
+    @ExceptionHandler(com.mka.exception.RateLimitExceededException.class)
+    public ResponseEntity<Map<String, Object>> handleRateLimitExceededException(
+            com.mka.exception.RateLimitExceededException ex,
+            jakarta.servlet.http.HttpServletResponse response) {
+        if (ex.getRetryAfterSeconds() > 0) {
+            response.setHeader("Retry-After", String.valueOf(ex.getRetryAfterSeconds()));
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("success", false);
+        body.put("status", HttpStatus.TOO_MANY_REQUESTS.value());
+        body.put("message", ex.getMessage());
+        body.put("timestamp", LocalDateTime.now());
+        return new ResponseEntity<>(body, HttpStatus.TOO_MANY_REQUESTS);
+    }
+
     @ExceptionHandler(com.mka.exception.openai.OpenAiRateLimitException.class)
     public ResponseEntity<Map<String, Object>> handleOpenAiRateLimitException(com.mka.exception.openai.OpenAiRateLimitException ex) {
         Map<String, Object> response = new LinkedHashMap<>();

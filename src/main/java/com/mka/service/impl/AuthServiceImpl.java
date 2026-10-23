@@ -102,6 +102,9 @@ public class AuthServiceImpl implements AuthService {
     private final ProfileMapper profileMapper;
     private final SecureRandom secureRandom = new SecureRandom();
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.mka.service.security.RateLimiterService rateLimiterService;
+
     @Override
     @Transactional
     public AuthResponse register(RegisterRequest request) {
@@ -199,6 +202,17 @@ public class AuthServiceImpl implements AuthService {
         final String input = request.getLoginIdentifier() != null ? request.getLoginIdentifier().trim() : "";
         if (input.isEmpty()) {
             throw new ValidationException("Email or mobile number is required");
+        }
+
+        if (rateLimiterService != null) {
+            com.mka.service.security.RateLimitResult acctLimit =
+                    rateLimiterService.tryConsume("login-account:" + input.toLowerCase(), 5, java.time.Duration.ofMinutes(1));
+            if (!acctLimit.isAllowed()) {
+                throw new com.mka.exception.RateLimitExceededException(
+                        "Too many login attempts for this account. Please wait " + acctLimit.getRetryAfterSeconds() + " seconds.",
+                        acctLimit.getRetryAfterSeconds()
+                );
+            }
         }
         String normalizedMobile = PhoneNumberUtil.normalizeMobile(input);
         boolean isEmail = PhoneNumberUtil.isEmail(input);

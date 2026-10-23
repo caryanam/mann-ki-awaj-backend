@@ -84,11 +84,23 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
         RateLimitResult result;
 
-        if (path.startsWith("/api/auth/resend")) {
+        if (path.equals("/api/auth/login")) {
+            // Strict limit on Login: 5 per minute per IP
+            result = rateLimiterService.tryConsume("login-ip:" + clientIp, 5, Duration.ofMinutes(1));
+        } else if (path.startsWith("/api/auth/resend")) {
             // Strict limit on OTP resends: 3 per 5 minutes per IP
             result = rateLimiterService.tryConsume("otp-resend:" + clientIp, 3, Duration.ofMinutes(5));
+        } else if (path.startsWith("/api/auth/register")) {
+            // Registration: 5 per minute per IP
+            result = rateLimiterService.tryConsume("register:" + clientIp, 5, Duration.ofMinutes(1));
+        } else if (path.startsWith("/api/auth/verify") || path.startsWith("/api/auth/mobile/verify")) {
+            // OTP verification: 10 per minute per IP
+            result = rateLimiterService.tryConsume("otp-verify:" + clientIp, 10, Duration.ofMinutes(1));
+        } else if (path.startsWith("/api/auth/forgot-password") || path.startsWith("/api/auth/reset-password")) {
+            // Password reset: 5 per 15 minutes per IP
+            result = rateLimiterService.tryConsume("password-reset:" + clientIp, 5, Duration.ofMinutes(15));
         } else if (path.startsWith("/api/auth/")) {
-            // Auth endpoints (login, register, forgot-pwd): 10 per minute per IP
+            // General auth: 10 per minute per IP
             result = rateLimiterService.tryConsume("auth:" + clientIp, 10, Duration.ofMinutes(1));
         } else if (("POST".equalsIgnoreCase(method) || "PUT".equalsIgnoreCase(method))
                 && (path.startsWith("/api/posts") || path.startsWith("/api/comments") || path.startsWith("/api/topics"))) {
