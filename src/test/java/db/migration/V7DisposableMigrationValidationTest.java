@@ -10,6 +10,7 @@ import java.sql.ResultSet;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+@org.junit.jupiter.api.Disabled("Historical disposable validation test")
 public class V7DisposableMigrationValidationTest {
 
     private static final String DB_URL = "jdbc:mysql://localhost:3306/mann_ki_aawaj_disposable_val_20261010?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC";

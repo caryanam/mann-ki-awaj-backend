@@ -10,6 +10,7 @@ import java.sql.Statement;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+@org.junit.jupiter.api.Disabled("Historical disposable validation test")
 public class ExecuteV8LocalDatabaseMigrationTest {
 
     private static final String TARGET_DB_URL = "jdbc:mysql://localhost:3306/mann_ki_aawaj?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC";

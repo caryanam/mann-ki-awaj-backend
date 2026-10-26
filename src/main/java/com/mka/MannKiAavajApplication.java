@@ -20,7 +20,9 @@ public class MannKiAavajApplication {
     }
 
     public static void main(String[] args) {
-        org.springframework.context.ConfigurableApplicationContext context = SpringApplication.run(MannKiAavajApplication.class, args);
+        SpringApplication app = new SpringApplication(MannKiAavajApplication.class);
+        app.addInitializers(new com.mka.config.ProductionSecurityValidator());
+        org.springframework.context.ConfigurableApplicationContext context = app.run(args);
         String port = context.getEnvironment().getProperty("server.port", "8080");
 
         String[] activeProfiles = context.getEnvironment().getActiveProfiles();

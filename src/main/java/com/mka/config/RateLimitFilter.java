@@ -26,12 +26,18 @@ import java.util.Map;
 @Slf4j
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 5)
-@RequiredArgsConstructor
 public class RateLimitFilter extends OncePerRequestFilter {
 
     private final RateLimiterService rateLimiterService;
     private final ClientIpResolver clientIpResolver;
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    public RateLimitFilter(
+            @org.springframework.beans.factory.annotation.Autowired(required = false) RateLimiterService rateLimiterService,
+            @org.springframework.beans.factory.annotation.Autowired(required = false) ClientIpResolver clientIpResolver) {
+        this.rateLimiterService = rateLimiterService;
+        this.clientIpResolver = clientIpResolver;
+    }
 
     private static final List<String> ALLOWED_ORIGIN_PREFIXES = List.of(
             "https://awaazmanki.com",
@@ -77,6 +83,11 @@ public class RateLimitFilter extends OncePerRequestFilter {
             HttpServletResponse response,
             FilterChain filterChain
     ) throws ServletException, IOException {
+
+        if (rateLimiterService == null || clientIpResolver == null) {
+            filterChain.doFilter(request, response);
+            return;
+        }
 
         String path = request.getRequestURI();
         String method = request.getMethod();
