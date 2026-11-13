@@ -113,7 +113,7 @@ public class LikeServiceImpl implements LikeService {
                         comment.getUser(),
                         user,
                         avatar,
-                        NotificationType.COMMENT,
+                        NotificationType.POST_LIKE,
                         user.getFullName() + " liked your comment",
                         comment.getId()
                 );

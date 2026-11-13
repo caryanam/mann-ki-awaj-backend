@@ -10,6 +10,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
@@ -18,6 +19,21 @@ import java.util.Map;
 @Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<Map<String, Object>> handleResponseStatusException(ResponseStatusException ex) {
+        if (ex.getStatusCode().is5xxServerError()) {
+            log.error("ResponseStatusException server error: {}", ex.getMessage(), ex);
+        }
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("success", false);
+        response.put("status", ex.getStatusCode().value());
+        response.put("message", ex.getReason() != null && !ex.getReason().isBlank()
+                ? ex.getReason()
+                : (ex.getStatusCode() instanceof HttpStatus status ? status.getReasonPhrase() : ex.getStatusCode().toString()));
+        response.put("timestamp", LocalDateTime.now());
+        return new ResponseEntity<>(response, ex.getStatusCode());
+    }
 
     @ExceptionHandler(MusicConflictException.class)
     public ResponseEntity<Map<String, Object>> handleMusicConflictException(MusicConflictException ex) {
@@ -52,6 +68,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(MusicStorageException.class)
     public ResponseEntity<Map<String, Object>> handleMusicStorageException(MusicStorageException ex) {
+        log.error("Music storage error: {}", ex.getMessage(), ex);
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("success", false);
         response.put("status", HttpStatus.INTERNAL_SERVER_ERROR.value());

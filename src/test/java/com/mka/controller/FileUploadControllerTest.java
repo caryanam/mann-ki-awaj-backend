@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
@@ -51,6 +52,7 @@ class FileUploadControllerTest {
 
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertArrayEquals("valid-image-content".getBytes(StandardCharsets.UTF_8), response.getBody());
+        assertEquals("image/png", response.getHeaders().getFirst(HttpHeaders.CONTENT_TYPE));
         assertEquals("nosniff", response.getHeaders().getFirst("X-Content-Type-Options"));
     }
 
@@ -66,11 +68,54 @@ class FileUploadControllerTest {
     }
 
     @Test
-    void getUploadedFile_NonexistentFilePreservesFallbackBehavior() {
-        ResponseEntity<byte[]> response = controller.getUploadedFile("does-not-exist.png");
+    void getUploadedFile_NonexistentImageReturns404() {
+        ResponseEntity<?> response = controller.getUploadedFile("does-not-exist.png");
 
-        assertEquals(HttpStatus.OK, response.getStatusCode());
-        assertEquals("image/svg+xml", response.getHeaders().getFirst("Content-Type"));
+        assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+        org.junit.jupiter.api.Assertions.assertNull(response.getBody());
+    }
+
+    @Test
+    void getUploadedFile_DirectoryReturns404() throws Exception {
+        Path uploadRoot = Paths.get("uploads").toAbsolutePath().normalize();
+        Path subDir = uploadRoot.resolve("sub-directory-test");
+        Files.createDirectories(subDir);
+        try {
+            ResponseEntity<?> response = controller.getUploadedFile("sub-directory-test");
+            assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+        } finally {
+            Files.deleteIfExists(subDir);
+        }
+    }
+
+    @Test
+    void getUploadedFile_FilesystemFailureReturns500() throws Exception {
+        Path uploadRoot = Paths.get("uploads").toAbsolutePath().normalize();
+        Path lockedFile = uploadRoot.resolve("locked-test.png");
+        Files.write(lockedFile, "sample".getBytes(StandardCharsets.UTF_8));
+        try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(
+                lockedFile, java.nio.file.StandardOpenOption.WRITE);
+             java.nio.channels.FileLock lock = channel.lock()) {
+            ResponseEntity<?> response = controller.getUploadedFile("locked-test.png");
+            assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
+        } finally {
+            Files.deleteIfExists(lockedFile);
+        }
+    }
+
+    @Test
+    void getUploadedFile_NoResponseContainsModerationSvg() {
+        ResponseEntity<?> missingImage = controller.getUploadedFile("does-not-exist.png");
+        assertEquals(HttpStatus.NOT_FOUND, missingImage.getStatusCode());
+        org.junit.jupiter.api.Assertions.assertNotEquals("image/svg+xml", missingImage.getHeaders().getFirst(HttpHeaders.CONTENT_TYPE));
+
+        ResponseEntity<?> traversal = controller.getUploadedFile("../secret");
+        assertEquals(HttpStatus.BAD_REQUEST, traversal.getStatusCode());
+        if (traversal.getBody() instanceof byte[] b) {
+            String bodyStr = new String(b, StandardCharsets.UTF_8);
+            org.junit.jupiter.api.Assertions.assertFalse(bodyStr.contains("Flagged Media Footprint"));
+            org.junit.jupiter.api.Assertions.assertFalse(bodyStr.contains("Media archived for admin audit"));
+        }
     }
 
     @Test

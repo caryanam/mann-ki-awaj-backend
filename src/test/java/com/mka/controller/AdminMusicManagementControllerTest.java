@@ -137,6 +137,19 @@ class AdminMusicManagementControllerTest {
 
     @Test
     @WithMockUser(username = "admin@example.com", roles = "ADMIN")
+    void missingPrivateCoverReturns404InsteadOf500() throws Exception {
+        when(service.getPrivateCover(7L)).thenThrow(
+                new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.NOT_FOUND, "Media not found"));
+        mockMvc.perform(get("/api/admin/music/tracks/7/cover"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.message").value("Media not found"));
+    }
+
+    @Test
+    @WithMockUser(username = "admin@example.com", roles = "ADMIN")
     void invalidStatusFilterUsesStable400Response() throws Exception {
         mockMvc.perform(get("/api/admin/music/tracks").param("status", "BROKEN"))
                 .andExpect(status().isBadRequest())

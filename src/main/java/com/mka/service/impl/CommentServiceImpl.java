@@ -133,7 +133,7 @@ public class CommentServiceImpl implements CommentService {
         // Moderate OUTSIDE database transaction
         moderateTextIfPresent(user, request);
 
-        return persistTopicComment(user, topic, request);
+        return transactionTemplate.execute(status -> persistTopicComment(user, topic, request));
     }
 
     @Transactional
@@ -208,8 +208,15 @@ public class CommentServiceImpl implements CommentService {
                 .orElseThrow(() -> new ResourceNotFoundException("Comment not found with id: " + commentId));
 
         if (parentComment.getPulseItem() != null) {
-            PulseItem parentPulse = parentComment.getPulseItem();
-            if (parentPulse.getPublicationStatus() != PublicationStatus.PUBLISHED
+            Long pulseItemId = parentComment.getPulseItem().getId();
+            PulseItem parentPulse = null;
+            if (org.hibernate.Hibernate.isInitialized(parentComment.getPulseItem())) {
+                parentPulse = parentComment.getPulseItem();
+            } else if (pulseItemId != null) {
+                parentPulse = pulseItemRepository.findById(pulseItemId).orElse(null);
+            }
+            if (parentPulse == null
+                    || parentPulse.getPublicationStatus() != PublicationStatus.PUBLISHED
                     || parentPulse.getModerationStatus() != ModerationStatus.VISIBLE
                     || (parentPulse.getPublishedAt() != null && parentPulse.getPublishedAt().isAfter(Instant.now()))) {
                 throw new IllegalArgumentException("Cannot reply to a comment on an unpublished or hidden Pulse item");
@@ -219,7 +226,7 @@ public class CommentServiceImpl implements CommentService {
         // Moderate OUTSIDE database transaction
         moderateTextIfPresent(user, request);
 
-        return persistReplyComment(user, parentComment, request);
+        return transactionTemplate.execute(status -> persistReplyComment(user, parentComment, request));
     }
 
     @Transactional
@@ -230,8 +237,12 @@ public class CommentServiceImpl implements CommentService {
         String safeHandle = resolveSafeDisplayUsername(userProfile, null, user);
         String senderHandle = safeHandle.startsWith("@") ? safeHandle : "@" + safeHandle;
 
+        Comment managedParent = (parentComment != null && parentComment.getId() != null)
+                ? commentRepository.findByIdAndStatus(parentComment.getId(), CommentStatus.ACTIVE).orElse(parentComment)
+                : parentComment;
+
         // Normalize replies to the existing supported one-level nesting model
-        Comment rootParent = parentComment.getParentComment() != null ? parentComment.getParentComment() : parentComment;
+        Comment rootParent = managedParent.getParentComment() != null ? managedParent.getParentComment() : managedParent;
 
         Comment reply = Comment.builder()
                 .post(rootParent.getPost())
@@ -256,12 +267,12 @@ public class CommentServiceImpl implements CommentService {
             pulseItemRepository.incrementCommentCount(rootParent.getPulseItem().getId());
         }
 
-        if (!parentComment.getUser().getId().equals(user.getId())) {
+        if (!managedParent.getUser().getId().equals(user.getId())) {
             Long targetId = post != null ? post.getId()
                     : (rootParent.getCustomTopic() != null ? rootParent.getCustomTopic().getId()
                     : (rootParent.getPulseItem() != null ? rootParent.getPulseItem().getId() : null));
             notificationService.createNotification(
-                    parentComment.getUser(),
+                    managedParent.getUser(),
                     user,
                     avatar,
                     NotificationType.REPLY,
@@ -436,7 +447,7 @@ public class CommentServiceImpl implements CommentService {
         // Moderate OUTSIDE database transaction
         moderateTextIfPresent(user, request);
 
-        return persistUpdatedComment(user, comment, request.getContent());
+        return transactionTemplate.execute(status -> persistUpdatedComment(user, comment, request.getContent()));
     }
 
     @Transactional

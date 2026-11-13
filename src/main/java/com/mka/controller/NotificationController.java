@@ -1,9 +1,9 @@
 package com.mka.controller;
 
-import com.mka.config.UserPrincipal;
 import com.mka.dto.response.ApiResponse;
 import com.mka.dto.response.NotificationResponse;
 import com.mka.service.NotificationService;
+import com.mka.util.PrincipalUtils;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -21,15 +21,6 @@ public class NotificationController {
 
     private final NotificationService notificationService;
 
-    private String resolveUsername(Object principalObj) {
-        if (principalObj instanceof UserPrincipal principal) {
-            return principal.getUsername();
-        } else if (principalObj != null) {
-            return principalObj.toString();
-        }
-        return "";
-    }
-
     @GetMapping
     @Operation(summary = "Get user notifications list")
     public ResponseEntity<ApiResponse<Page<NotificationResponse>>> getUserNotifications(
@@ -37,7 +28,17 @@ public class NotificationController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
 
-        String identifier = resolveUsername(principalObj);
+        String identifier = PrincipalUtils.resolveUsername(principalObj);
+        if (identifier == null || identifier.isBlank()) {
+            return ResponseEntity.ok(
+                    ApiResponse.<Page<NotificationResponse>>builder()
+                            .success(true)
+                            .message("Notifications retrieved successfully")
+                            .data(Page.empty(PageRequest.of(page, size)))
+                            .build()
+            );
+        }
+
         Page<NotificationResponse> notifications = notificationService.getUserNotifications(
                 identifier, PageRequest.of(page, size));
 
@@ -55,8 +56,8 @@ public class NotificationController {
     public ResponseEntity<ApiResponse<Long>> getUnreadCount(
             @AuthenticationPrincipal Object principalObj) {
 
-        String identifier = resolveUsername(principalObj);
-        long count = identifier.isBlank() ? 0L : notificationService.getUnreadCount(identifier);
+        String identifier = PrincipalUtils.resolveUsername(principalObj);
+        long count = (identifier == null || identifier.isBlank()) ? 0L : notificationService.getUnreadCount(identifier);
         return ResponseEntity.ok(
                 ApiResponse.<Long>builder()
                         .success(true)
@@ -72,8 +73,8 @@ public class NotificationController {
             @AuthenticationPrincipal Object principalObj,
             @PathVariable Long id) {
 
-        String identifier = resolveUsername(principalObj);
-        if (!identifier.isBlank()) {
+        String identifier = PrincipalUtils.resolveUsername(principalObj);
+        if (identifier != null && !identifier.isBlank()) {
             try {
                 notificationService.markAsRead(identifier, id);
             } catch (Exception ignored) {}
@@ -91,8 +92,8 @@ public class NotificationController {
     public ResponseEntity<ApiResponse<Void>> markAllAsRead(
             @AuthenticationPrincipal Object principalObj) {
 
-        String identifier = resolveUsername(principalObj);
-        if (!identifier.isBlank()) {
+        String identifier = PrincipalUtils.resolveUsername(principalObj);
+        if (identifier != null && !identifier.isBlank()) {
             try {
                 notificationService.markAllAsRead(identifier);
             } catch (Exception ignored) {}
@@ -111,8 +112,8 @@ public class NotificationController {
             @AuthenticationPrincipal Object principalObj,
             @PathVariable Long id) {
 
-        String identifier = resolveUsername(principalObj);
-        if (!identifier.isBlank()) {
+        String identifier = PrincipalUtils.resolveUsername(principalObj);
+        if (identifier != null && !identifier.isBlank()) {
             try {
                 notificationService.deleteNotification(identifier, id);
             } catch (Exception ignored) {}

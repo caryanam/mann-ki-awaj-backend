@@ -8,6 +8,7 @@ import com.mka.util.MediaUrlUtils;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -25,6 +26,7 @@ import java.util.Map;
 @RestController
 @Tag(name = "File Upload", description = "Image Upload & Static Media File Serving Endpoint")
 @RequiredArgsConstructor
+@Slf4j
 public class FileUploadController {
 
     private static final Path UPLOAD_ROOT = Paths.get("uploads").toAbsolutePath().normalize();
@@ -101,30 +103,16 @@ public class FileUploadController {
                         org.springframework.http.CacheControl.maxAge(java.time.Duration.ofDays(365)).cachePublic()
                 );
             } catch (Exception ex) {
+                log.error("Failed to stream audio file: {}", filename, ex);
                 return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
             }
         }
 
-        try {
-            if (!Files.exists(file) || !Files.isRegularFile(file)) {
-                String svgFallback = """
-                        <svg xmlns="http://www.w3.org/2000/svg" width="400" height="250" viewBox="0 0 400 250">
-                          <rect width="100%" height="100%" fill="#F8F5F3" rx="16"/>
-                          <path d="M160 110 L200 70 L240 110" stroke="#9F9794" stroke-width="3" fill="none"/>
-                          <circle cx="230" cy="80" r="10" fill="#9F9794"/>
-                          <text x="50%" y="65%" dominant-baseline="middle" text-anchor="middle" fill="#2D1D15" font-family="sans-serif" font-size="14" font-weight="bold">
-                            Flagged Media Footprint
-                          </text>
-                          <text x="50%" y="78%" dominant-baseline="middle" text-anchor="middle" fill="#9F9794" font-family="sans-serif" font-size="11">
-                            Media archived for admin audit
-                          </text>
-                        </svg>
-                        """;
-                return ResponseEntity.ok()
-                        .header(HttpHeaders.CONTENT_TYPE, "image/svg+xml")
-                        .body(svgFallback.getBytes(StandardCharsets.UTF_8));
-            }
+        if (!Files.exists(file) || !Files.isRegularFile(file)) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
+        }
 
+        try {
             byte[] imageBytes = Files.readAllBytes(file);
             String contentType = Files.probeContentType(file);
             if (contentType == null) {
@@ -140,17 +128,8 @@ public class FileUploadController {
                     .body(imageBytes);
 
         } catch (Exception e) {
-            String svgFallback = """
-                    <svg xmlns="http://www.w3.org/2000/svg" width="400" height="250" viewBox="0 0 400 250">
-                      <rect width="100%" height="100%" fill="#F8F5F3" rx="16"/>
-                      <text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" fill="#2D1D15" font-family="sans-serif" font-size="14">
-                        Media Archived
-                      </text>
-                    </svg>
-                    """;
-            return ResponseEntity.ok()
-                    .header(HttpHeaders.CONTENT_TYPE, "image/svg+xml")
-                    .body(svgFallback.getBytes(StandardCharsets.UTF_8));
+            log.error("Unexpected error reading uploaded file: {}", filename, e);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
         }
     }
 

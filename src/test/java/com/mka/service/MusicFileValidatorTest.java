@@ -4,12 +4,22 @@ import com.mka.config.MusicUploadProperties;
 import com.mka.exception.BadRequestException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.util.unit.DataSize;
+import org.springframework.web.multipart.MultipartFile;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileNotFoundException;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -104,6 +114,68 @@ class MusicFileValidatorTest {
         assertCoverCode(cover("cover.png", "image/png", image("png")), "COVER_FILE_TOO_LARGE");
     }
 
+    @Test
+    void validateAudioPreservesFileBackedMultipartFileInputStreams(@TempDir Path tempDir) throws Exception {
+        Path diskFile = tempDir.resolve("original-track.mp3");
+        byte[] payload = id3();
+        Files.write(diskFile, payload);
+
+        FileBackedMultipartFile fileBacked = new FileBackedMultipartFile(diskFile.toFile(), "original-track.mp3", "audio/mpeg");
+
+        MusicFileValidator.ValidatedFile result = validator.validateAudio(fileBacked);
+        assertThat(result.extension()).isEqualTo("mp3");
+        assertThat(result.mimeType()).isEqualTo("audio/mpeg");
+
+        // Verify the backing file was not moved or deleted by validation
+        assertThat(Files.exists(diskFile)).isTrue();
+        assertThat(fileBacked.wasTransferred()).isFalse();
+
+        // Verify getInputStream() can still be opened and fully read after validation
+        try (InputStream stream = fileBacked.getInputStream()) {
+            byte[] readBytes = stream.readAllBytes();
+            assertThat(readBytes).isEqualTo(payload);
+        }
+    }
+
+    @Test
+    void validateAudioCleansUpTemporaryValidationFiles(@TempDir Path tempDir) throws Exception {
+        Path diskFile = tempDir.resolve("clean-track.mp3");
+        Files.write(diskFile, id3());
+
+        Path systemTemp = Path.of(System.getProperty("java.io.tmpdir"));
+        long initialCount;
+        try (var stream = Files.list(systemTemp)) {
+            initialCount = stream.filter(p -> p.getFileName().toString().startsWith("mka-validate-")).count();
+        }
+
+        validator.validateAudio(new FileBackedMultipartFile(diskFile.toFile(), "clean-track.mp3", "audio/mpeg"));
+
+        long postCount;
+        try (var stream = Files.list(systemTemp)) {
+            postCount = stream.filter(p -> p.getFileName().toString().startsWith("mka-validate-")).count();
+        }
+
+        assertThat(postCount).isEqualTo(initialCount);
+    }
+
+    @Test
+    void silenceDetectionPreservesInputAndExecutesProperly(@TempDir Path tempDir) throws Exception {
+        MusicFileValidator validatorWithSilence = new MusicFileValidator(properties, true);
+        Path diskFile = tempDir.resolve("test-silence.mp3");
+        byte[] payload = id3();
+        Files.write(diskFile, payload);
+
+        FileBackedMultipartFile fileBacked = new FileBackedMultipartFile(diskFile.toFile(), "test-silence.mp3", "audio/mpeg");
+
+        // Validating with silence detection enabled does not corrupt file
+        MusicFileValidator.ValidatedFile result = validatorWithSilence.validateAudio(fileBacked);
+        assertThat(result.extension()).isEqualTo("mp3");
+
+        try (InputStream stream = fileBacked.getInputStream()) {
+            assertThat(stream.readAllBytes()).isEqualTo(payload);
+        }
+    }
+
     private void assertCode(MockMultipartFile file, String code) {
         assertThatThrownBy(() -> validator.validateAudio(file))
                 .isInstanceOf(BadRequestException.class).hasMessage(code);
@@ -131,5 +203,48 @@ class MusicFileValidatorTest {
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         ImageIO.write(image, format, output);
         return output.toByteArray();
+    }
+
+    static class FileBackedMultipartFile implements MultipartFile {
+        private final File file;
+        private final String filename;
+        private final String contentType;
+        private boolean transferred = false;
+
+        FileBackedMultipartFile(File file, String filename, String contentType) {
+            this.file = file;
+            this.filename = filename;
+            this.contentType = contentType;
+        }
+
+        public boolean wasTransferred() {
+            return transferred;
+        }
+
+        @Override public String getName() { return "audio"; }
+        @Override public String getOriginalFilename() { return filename; }
+        @Override public String getContentType() { return contentType; }
+        @Override public boolean isEmpty() { return file.length() == 0; }
+        @Override public long getSize() { return file.length(); }
+        @Override public byte[] getBytes() throws IOException { return Files.readAllBytes(file.toPath()); }
+
+        @Override
+        public InputStream getInputStream() throws IOException {
+            if (transferred && !file.exists()) {
+                throw new FileNotFoundException("Backing file was moved or deleted by transferTo");
+            }
+            return new FileInputStream(file);
+        }
+
+        @Override
+        public void transferTo(File dest) throws IOException, IllegalStateException {
+            this.transferred = true;
+            if (dest.exists()) dest.delete();
+            // Simulate Tomcat DiskFileItem atomic move / renameTo
+            if (!file.renameTo(dest)) {
+                Files.copy(file.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                file.delete();
+            }
+        }
     }
 }

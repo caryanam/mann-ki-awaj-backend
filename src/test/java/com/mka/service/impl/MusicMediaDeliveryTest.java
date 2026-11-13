@@ -2,6 +2,7 @@ package com.mka.service.impl;
 
 import com.mka.config.MusicStorageProperties;
 import com.mka.controller.MusicMediaController;
+import com.mka.exception.GlobalExceptionHandler;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -26,6 +27,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class MusicMediaDeliveryTest {
@@ -48,7 +50,9 @@ class MusicMediaDeliveryTest {
 
         Files.write(tempDir.resolve("music/audio/test.mp3"), AUDIO);
         Files.write(tempDir.resolve("music/covers/cover.png"), new byte[]{1, 2, 3, 4});
-        mockMvc = MockMvcBuilders.standaloneSetup(new MusicMediaController(storage)).build();
+        mockMvc = MockMvcBuilders.standaloneSetup(new MusicMediaController(storage))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .build();
     }
 
     @Test
@@ -102,7 +106,19 @@ class MusicMediaDeliveryTest {
     @Test
     void returnsNotFoundForMissingMedia() throws Exception {
         mockMvc.perform(get("/media/music/audio/missing.mp3"))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.message").value("Media not found"));
+    }
+
+    @Test
+    void returnsNotFoundForMissingCover() throws Exception {
+        mockMvc.perform(get("/media/music/covers/missing.png"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.message").value("Media not found"));
     }
 
     @Test
